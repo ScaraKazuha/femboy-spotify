@@ -10,7 +10,7 @@ use crate::util::{spawn, toast};
 /// Every localStorage key that is a customization setting. Backup and reset go
 /// through this list, so a new setting must be added here.
 #[allow(dead_code)] // first read by the Backup tab
-pub const KEYS: &[&str] = &["theme", "themeTouched", "banner", "bannerOn", "bannerTitle", "ext", "customizeTab"];
+pub const KEYS: &[&str] = &["theme", "themeTouched", "banner", "bannerOn", "bannerTitle", "ext", "customizeTab", "palette", "palettes"];
 
 /// Reads a value from the app's store (names: see KV_NAMES in src/main.rs). Nothing
 /// stored, or something unreadable, gives the default.

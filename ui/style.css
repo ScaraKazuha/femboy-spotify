@@ -2,7 +2,9 @@
 
 /* Every colour of the app lives in the three variable blocks: this one (light), the
    dark one and the Spotify one further down. The rules below only use the variables
-   (plus plain white / black), so a look or a palette changes the whole app from here. */
+   (plus plain white / black), so a look or a palette changes the whole app from here.
+   A palette (src/theme.rs) writes its own values for the colour variables on <html>,
+   over these: a colour variable added here belongs in its `derive` and `VARS` too. */
 :root {
   --bg: #ecdff4;
   --panel: rgba(255, 248, 252, 0.74);
@@ -980,7 +982,9 @@ img { display: block; }
 /* ───────── cat ears ───────── */
 
 :root {
-  /* ears match the border they sit on: panels use --line, pop-up cards --line-strong */
+  /* ears match the border they sit on: panels use --line, pop-up cards --line-strong
+     (a palette draws the same ear in its own colours: `ear` in src/theme.rs has
+     this drawing too, so change the two together) */
   --ear: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 36'%3E%3Cpath d='M2 36 11 7Q14-1 20 5L44 36Z' fill='%23faf2fa'/%3E%3Cpath d='M2 36 11 7Q14-1 20 5L44 36' fill='none' stroke='%23ddb3d8' stroke-width='2' stroke-linejoin='round' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M11.5 34 15.5 15Q17 11 20 14L33 34Z' fill='%23ffc2da'/%3E%3C/svg%3E");
   --ear-card: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 36'%3E%3Cpath d='M2 36 11 7Q14-1 20 5L44 36Z' fill='%23fbf2f8'/%3E%3Cpath d='M2 36 11 7Q14-1 20 5L44 36' fill='none' stroke='%23c58ebd' stroke-width='2' stroke-linejoin='round' vector-effect='non-scaling-stroke'/%3E%3Cpath d='M11.5 34 15.5 15Q17 11 20 14L33 34Z' fill='%23ffc2da'/%3E%3C/svg%3E");
 }
@@ -1044,7 +1048,7 @@ img { display: block; }
 
 .field { display: flex; flex-direction: column; gap: 6px; font-weight: 500; margin-bottom: 16px; }
 /* text fields (banner title, the name dialog): one look, a soft ring while typing */
-.field input[type="text"], .ask-card input {
+.field input[type="text"], .field textarea, .ask-card input {
   border-radius: 12px;
   border: 2px solid var(--line-strong);
   background: var(--field);
@@ -1052,7 +1056,7 @@ img { display: block; }
   outline: none;
   user-select: text;
 }
-.field input[type="text"]:focus, .ask-card input:focus { border-color: var(--pink-2); box-shadow: 0 0 0 4px var(--hover); }
+.field input[type="text"]:focus, .field textarea:focus, .ask-card input:focus { border-color: var(--pink-2); box-shadow: 0 0 0 4px var(--hover); }
 .field input[type="text"] { height: 42px; padding: 0 12px; font: 500 16px var(--font); }
 .field input[type="file"] { font: 14px var(--font); color: var(--plum-2); }
 /* "choose file": a pill like the chips instead of the grey system button */
@@ -1751,6 +1755,98 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 .cz-card-name { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
 .cz-card-name .ico { width: 22px; height: 22px; flex: 0 0 22px; }
 
+/* palettes: a card each, with a tiny window drawn in the palette's own colours
+   (written on the card by customize.rs: they are the one thing here that must not
+   follow the look) */
+.cz-pal { position: relative; min-width: 0; }
+.cz-pal .card-item { display: block; width: 100%; }
+.cz-pal .card-item:disabled { opacity: .5; cursor: default; background: none; transform: none; }
+.cz-mock {
+  display: block;
+  aspect-ratio: 16 / 10;
+  padding: 11% 11% 0;
+  border-radius: var(--r-md);
+  border: 2px solid var(--line-strong);
+  overflow: hidden;
+}
+.cz-mock-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  height: 100%;
+  padding: 10px 10px 0;
+  border: 2px solid;
+  border-bottom: 0;
+  border-radius: 10px 10px 0 0;
+}
+.cz-mock-panel i { width: 46%; height: 12px; border-radius: 99px; }
+.cz-mock-panel b { width: 82%; height: 5px; border-radius: 99px; }
+.cz-mock-panel b + b { width: 56%; }
+.cz-pal .t { display: flex; align-items: center; gap: 6px; }
+.cz-pal .t > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* (the mark of the one in use: in the accent, so its white tick shows in dark palettes too) */
+.cz-pal .t .ico { width: 20px; height: 20px; flex: 0 0 20px; color: var(--pink-text); }
+.cz-pal.on .card-item { background: var(--hover); }
+.cz-pal.on .cz-mock { border-color: var(--pink-2); box-shadow: 0 0 0 3px var(--pink-soft); }
+/* delete, on the user's own: shown with the pointer on the card or the keyboard on it */
+.cz-pal-del {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid var(--line-strong);
+  background: var(--panel-solid);
+  opacity: 0;
+}
+.cz-pal:hover .cz-pal-del, .cz-pal:focus-within .cz-pal-del { opacity: 1; }
+.cz-pal-del:hover { background: var(--surface-hi); transform: scale(1.08); }
+.cz-pal-del .ico { width: 18px; height: 18px; }
+.cz-hint { margin: 8px 36px 0; color: var(--plum-soft); font-size: 14px; }
+
+/* "make your own": eight colour fields, and the name, switch and buttons beside them */
+.cz-editor { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(260px, 1fr); gap: 24px; align-items: start; padding: 0 36px 8px; }
+.cz-seeds { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 10px; }
+.cz-seed {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  border: 2px solid var(--line);
+  background: color-mix(in srgb, var(--surface-hi) 60%, transparent);
+  font-weight: 500;
+  cursor: pointer;
+}
+.cz-seed:hover { background: var(--surface-hi); }
+.cz-seed input[type="color"] {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 30px;
+  padding: 0;
+  border: 2px solid var(--line-strong);
+  border-radius: 9px;
+  background: none;
+  cursor: pointer;
+}
+.cz-seed input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.cz-seed input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 6px; }
+.cz-editor-side .cz-row { margin-bottom: 16px; }
+/* ("save as my palette" stays on one line; in a narrow window the buttons stack) */
+.cz-editor-side .custom-actions { flex-wrap: wrap; }
+.cz-editor-side .pink-btn { white-space: nowrap; }
+.cz-ini { max-width: 720px; padding: 0 36px 8px; }
+.field textarea {
+  min-height: 120px;
+  padding: 10px 12px;
+  resize: vertical;
+  font: 14px/1.5 Consolas, "Cascadia Mono", monospace;
+  -webkit-user-select: text;
+}
+
 /* banner: what it shows now, and its two fields */
 .cz-banner { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(260px, 1fr); gap: 24px; align-items: start; padding: 0 36px 8px; }
 .cz-banner-now {
@@ -1805,7 +1901,9 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 [data-look="spotify"] .cz-card, [data-look="spotify"] .cz-row { background: #1f1f1f; border: 0; border-radius: 8px; }
 [data-look="spotify"] .cz-card:hover, [data-look="spotify"] .cz-row:hover { background: #2a2a2a; transform: none; }
 [data-look="spotify"] .cz-card.on { box-shadow: inset 0 0 0 2px #1ed760; }
-[data-look="spotify"] .cz-swatch, [data-look="spotify"] .cz-banner-now { border: 0; border-radius: 4px; }
+[data-look="spotify"] .cz-swatch, [data-look="spotify"] .cz-banner-now, [data-look="spotify"] .cz-mock { border: 0; border-radius: 4px; }
+[data-look="spotify"] .cz-pal-del { border: 0; background: #2a2a2a; color: #fff; }
+[data-look="spotify"] .cz-pal-del:hover { background: #3e3e3e; }
 [data-look="spotify"] .cz-safe { background: #1f1f1f; border: 1px solid #3e3e3e; border-radius: 8px; }
 [data-look="spotify"] .switch { border-radius: 4px; background: #535353; }
 [data-look="spotify"] .switch i { border-radius: 4px; }

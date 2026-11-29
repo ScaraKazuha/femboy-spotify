@@ -17,6 +17,9 @@ pub const NO_DEVICE: &str = "no-spotify-device";
 // ---------- pages ----------
 
 pub fn render() {
+    if st(|s| s.view.name != "customize") {
+        crate::customize::left();
+    }
     let html = st(views::page_html);
     let main = main_el();
     main.set_inner_html(&html);
@@ -1969,6 +1972,19 @@ pub fn open_customize() {
         v
     });
     go(view, true);
+}
+
+/// Opens the Customize page on `tab`, also when the page is already open on another.
+pub fn open_customize_tab(tab: &str) {
+    store_set("customizeTab", &tab);
+    let there = st(|s| {
+        let there = s.view.name == "customize";
+        if there {
+            s.view.tab = tab.into();
+        }
+        there
+    });
+    if there { render() } else { open_customize() }
 }
 
 /// Draws the Themes tab again after the banner changed. Not while its title is being

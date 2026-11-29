@@ -4,6 +4,7 @@
 
 mod app;
 mod bridge;
+mod color;
 mod customize;
 mod demo;
 mod events;

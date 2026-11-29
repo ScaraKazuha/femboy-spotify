@@ -458,13 +458,39 @@ pub fn open_sort_menu(btn: Element) {
     show(items, At::Under(btn), None);
 }
 
+/// The palettes as menu entries: the built-in ones, then the user's own (listed but
+/// off in safe mode), then the way to the page where more is done with them.
+fn palette_items() -> Vec<Item> {
+    use crate::theme;
+    let active = theme::active();
+    let safe = st(|s| s.safe_mode);
+    let entry = |p: theme::Palette| {
+        let id = p.id.clone();
+        with_on(item("", p.name, move || theme::set_palette(&id)), active == p.id)
+    };
+    let mut items: Vec<Item> = theme::builtins().into_iter().map(&entry).collect();
+    let mine = theme::user_palettes();
+    if !mine.is_empty() {
+        items.push(Item::Sep);
+        items.extend(mine.into_iter().map(|p| if safe { disabled("", p.name) } else { entry(p) }));
+    }
+    items.push(Item::Sep);
+    let more = if crate::icons::plain() { "More in Customize…" } else { "More in Marketplace…" };
+    items.push(item("palette", more, || app::open_customize_tab("themes")));
+    items
+}
+
 pub fn open_theme_menu(btn: Element) {
     let c = crate::theme::choice();
+    // a palette of its own colours is neither the stock light nor the stock dark
+    let stock = matches!(crate::theme::active().as_str(), "strawberry" | "midnight");
     show(
         vec![
-            with_on(item("sun", "Light", || crate::theme::set("light")), c == "light"),
-            with_on(item("moon", "Dark", || crate::theme::set("dark")), c == "dark"),
-            with_on(item("devices", "Same as Windows", || crate::theme::set("auto")), c == "auto"),
+            with_on(item("sun", "Light", || crate::theme::set("light")), c == "light" && stock),
+            with_on(item("moon", "Dark", || crate::theme::set("dark")), c == "dark" && stock),
+            with_on(item("theme-auto", "Same as Windows", || crate::theme::set("auto")), c == "auto"),
+            Item::Sep,
+            sub("palette", "Palettes", palette_items),
             Item::Sep,
             with_on(item("sparkle", "Spotify (for normies)", || crate::theme::set("spotify")), c == "spotify"),
         ],

@@ -30,7 +30,12 @@ pub fn small_thumbs() -> bool {
 /// 300 px one takes about twenty times the memory once it is on screen.
 pub fn thumb(url: &Option<String>, small: bool) -> String {
     let u = img(url);
-    if small && u.contains(COVER_300) { u.replacen(COVER_300, COVER_64, 1) } else { u }
+    if small { small_cover(&u) } else { u }
+}
+
+/// The address of a cover's 64 px file (any other address stays as it is).
+pub fn small_cover(url: &str) -> String {
+    if url.contains(COVER_300) { url.replacen(COVER_300, COVER_64, 1) } else { url.to_string() }
 }
 
 pub fn loading_html(text: &str) -> String {

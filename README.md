@@ -97,7 +97,10 @@ no Spotify login needed (`?shot` starts a song, `?theme=dark`, `?update`, `?nopl
 - `ui/src/app.rs` what the interface does (pages, playback, devices, playlists, lyrics...)
 - `ui/src/views.rs` the HTML of each page, `ui/src/menu.rs` the pop-up menus, `ui/src/events.rs` the buttons
 - `ui/src/customize.rs` the Customize page, `ui/src/ext.rs` the built-in extensions (switches on that page) and the moments the app calls them, `ui/src/prefs.rs` where settings are kept
+- `ui/src/theme.rs` the looks and the palettes (eight colours each; every colour variable of `style.css` is worked out of them, and Spicetify's color.ini is read and written), `ui/src/color.rs` the colour sums
 - `ui/src/demo.rs` the pretend backend for demo mode
+
+`cargo test` in `ui/` runs the tests of the parts that need no browser (the colour sums, the palettes, color.ini).
 
 The app's side lives in `src/`: `auth.rs` (login), `api.rs` (Spotify's internal services + lyrics),
 `remote.rs` (Spotify Connect), `main.rs` (Tauri commands, the built-in player window).

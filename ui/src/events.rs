@@ -524,7 +524,8 @@ fn bind_keys() {
             e.prevent_default();
             return customize::toggle_safe_mode();
         }
-        if event_element(&e).is_some_and(|t| t.tag_name() == "INPUT") {
+        // (typing in a field, or in the box a color.ini is pasted into)
+        if event_element(&e).is_some_and(|t| matches!(t.tag_name().as_str(), "INPUT" | "TEXTAREA")) {
             return;
         }
         let key = k.key();

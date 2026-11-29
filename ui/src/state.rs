@@ -224,7 +224,7 @@ impl State {
             search_seq: 0,
             radio_seq: 0,
             ext: crate::ext::load(),
-            safe_mode: crate::customize::safe_in_url() || store_get("safeMode", false),
+            safe_mode: crate::customize::safe_wanted(),
             confirmed_uri: String::new(),
         }
     }

@@ -26,15 +26,26 @@ pub struct Ext {
     pub network: bool,
 }
 
-pub const EXTS: &[Ext] = &[Ext {
-    id: "skip-explicit",
-    name: "Skip explicit songs",
-    desc: "songs marked E are skipped as soon as they start",
-    icon: "next",
-    default_on: false,
-    labs: false,
-    network: false,
-}];
+pub const EXTS: &[Ext] = &[
+    Ext {
+        id: "skip-explicit",
+        name: "Skip explicit songs",
+        desc: "songs marked E are skipped as soon as they start",
+        icon: "next",
+        default_on: false,
+        labs: false,
+        network: false,
+    },
+    Ext {
+        id: "cover-colours",
+        name: "Cover colours",
+        desc: "the accent colour follows the album cover of the song that plays",
+        icon: "palette",
+        default_on: false,
+        labs: true,
+        network: false,
+    },
+];
 
 /// Where an extension with `network` sends data (shown as "sends data to ...").
 pub fn sends_to(_id: &str) -> &'static str {
@@ -92,7 +103,9 @@ pub fn track_changed(t: &Track) {
     if !is_song(t) {
         return;
     }
-    // (extensions put their display work here)
+    if on("cover-colours") {
+        follow_cover(t);
+    }
 }
 
 /// The facts of a song started elsewhere arrived (until then it was a placeholder
@@ -100,6 +113,11 @@ pub fn track_changed(t: &Track) {
 pub fn track_ready(t: &Track) {
     if !is_song(t) {
         return;
+    }
+    // the placeholder had no cover (track_changed found nothing to look at): the
+    // song's own colour comes now
+    if on("cover-colours") {
+        follow_cover(t);
     }
     // Spotify said it plays before we knew its flags: decide now
     if st(|s| s.confirmed_uri == t.uri) {
@@ -138,7 +156,83 @@ pub fn track_menu(_t: &Track, _index: i64, _items: &mut Vec<menu::Item>) {}
 pub fn list_menu(_v: &View, _items: &mut Vec<menu::Item>) {}
 
 /// An extension was switched: set up or take down what it keeps.
-pub fn toggled(_id: &str, _on: bool) {}
+pub fn toggled(id: &str, on: bool) {
+    if id == "cover-colours" {
+        match st(|s| s.now.clone()).filter(|t| on && is_song(t)) {
+            // the song that plays gives its colour at once
+            Some(t) => follow_cover(&t),
+            // off (or nothing plays): back to the palette's own accent
+            None => crate::theme::set_cover(None),
+        }
+    }
+}
+
+// ---------- cover colours ----------
+
+thread_local! {
+    /// "cover colours are not available here" was said (once is enough)
+    static COVER_TOLD: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Takes the accent colour from the song's cover: one small picture is loaded and
+/// looked at per song, nothing runs in between. When the picture cannot be read
+/// (it did not load, or its site does not let a page look at its pixels) the
+/// colours stay as they are and a toast says so once.
+fn follow_cover(t: &Track) {
+    let Some(url) = t.image.as_deref().filter(|u| !u.is_empty()).map(crate::views::small_cover) else { return };
+    let uri = t.uri.clone();
+    crate::util::spawn(async move {
+        let colour = cover_colour(&url).await;
+        // the answer of a song that was skipped meanwhile, or after the switch
+        // went off, is of no use
+        if st(|s| s.now.as_ref().is_none_or(|n| n.uri != uri)) || !on("cover-colours") {
+            return;
+        }
+        match colour {
+            Some(c) => crate::theme::set_cover(Some(crate::color::pastel(c))),
+            None if !COVER_TOLD.with(|c| c.replace(true)) => toast("cover colours are not available here"),
+            None => {}
+        }
+    });
+}
+
+/// The colour of a picture: it is drawn 16 x 16 on a canvas that is never shown
+/// and its 256 pixels are averaged. Colourful pixels count more than grey ones, so
+/// a cover that is mostly black or white still gives the colour it has.
+async fn cover_colour(url: &str) -> Option<crate::color::Rgb> {
+    use wasm_bindgen::JsCast;
+    const SIDE: u32 = 16;
+    let im = web_sys::HtmlImageElement::new().ok()?;
+    // asks the picture's site for leave to read the pixels (without it the canvas
+    // refuses: a SecurityError, which ends here as `None`)
+    im.set_cross_origin(Some("anonymous"));
+    let loaded = js_sys::Promise::new(&mut |resolve, reject| {
+        im.set_onload(Some(&resolve));
+        im.set_onerror(Some(&reject));
+    });
+    im.set_src(url);
+    wasm_bindgen_futures::JsFuture::from(loaded).await.ok()?;
+    let canvas: web_sys::HtmlCanvasElement = crate::util::document().create_element("canvas").ok()?.unchecked_into();
+    canvas.set_width(SIDE);
+    canvas.set_height(SIDE);
+    let ctx: web_sys::CanvasRenderingContext2d = canvas.get_context("2d").ok()??.unchecked_into();
+    ctx.draw_image_with_html_image_element_and_dw_and_dh(&im, 0.0, 0.0, f64::from(SIDE), f64::from(SIDE)).ok()?;
+    let px = ctx.get_image_data(0.0, 0.0, f64::from(SIDE), f64::from(SIDE)).ok()?.data();
+    let (mut r, mut g, mut b, mut total) = (0.0, 0.0, 0.0, 0.0);
+    for p in px.chunks_exact(4) {
+        let (max, min) = (p[0].max(p[1]).max(p[2]), p[0].min(p[1]).min(p[2]));
+        // (see-through pixels count for nothing)
+        let weight = f64::from(p[3]) / 255.0 * (0.05 + f64::from(max - min) / 255.0);
+        r += f64::from(p[0]) * weight;
+        g += f64::from(p[1]) * weight;
+        b += f64::from(p[2]) * weight;
+        total += weight;
+    }
+    if total <= 0.0 {
+        return None;
+    }
+    Some(crate::color::Rgb((r / total).round() as u8, (g / total).round() as u8, (b / total).round() as u8))
+}
 
 // ---------- skipping songs ----------
 

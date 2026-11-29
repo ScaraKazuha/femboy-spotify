@@ -7,13 +7,16 @@
 
 use std::cell::RefCell;
 
+use gloo_timers::callback::Timeout;
 use wasm_bindgen::JsCast;
 use web_sys::Element;
 
 use crate::app;
+use crate::color;
 use crate::ext;
 use crate::icons::{icon, plain};
 use crate::state::{State, View, st};
+use crate::theme::{self, Palette, Seeds};
 use crate::util::*;
 use crate::views::{empty_html, section_head};
 
@@ -31,6 +34,21 @@ thread_local! {
     /// the banner title while it is typed but not saved (the page is drawn again
     /// when a look is picked, and must not lose it)
     static TITLE_DRAFT: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// the palette being made in the editor (None: the editor shows the colours in use)
+    static PAL_DRAFT: RefCell<Option<Draft>> = const { RefCell::new(None) };
+    /// waits 200 ms after the last move in a colour picker, then paints the draft
+    static PREVIEW_TIMER: RefCell<Option<Timeout>> = const { RefCell::new(None) };
+    /// the color.ini text pasted but not imported yet
+    static INI_DRAFT: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// What the palette editor holds: eight "#rrggbb" in the order of `theme::SEEDS`,
+/// the light / dark switch and the name.
+#[derive(Clone)]
+struct Draft {
+    seeds: Vec<String>,
+    dark: bool,
+    name: String,
 }
 
 /// The tab to open: the one used last.
@@ -42,6 +60,25 @@ pub fn start_tab() -> String {
 /// A fresh visit: nothing half-chosen is left over from the last one.
 pub fn forget_drafts() {
     TITLE_DRAFT.with(|d| *d.borrow_mut() = None);
+}
+
+/// The editor goes back to showing the colours in use (a look or a palette was
+/// chosen, or the draft was saved). A preview that still waits is called off.
+pub fn forget_palette_draft() {
+    PREVIEW_TIMER.with(|t| t.borrow_mut().take());
+    PAL_DRAFT.with(|d| *d.borrow_mut() = None);
+}
+
+/// Another page is drawn: a palette that was only being tried out goes with the
+/// Customize page, so the rest of the app never wears colours that are not saved.
+/// (Called for every other page that is drawn; without a draft it does next to nothing.)
+pub fn left() {
+    INI_DRAFT.with(|d| d.borrow_mut().clear());
+    if PAL_DRAFT.with(|d| d.borrow().is_none()) {
+        return;
+    }
+    forget_palette_draft();
+    theme::preview(None);
 }
 
 // ---------- parts ----------
@@ -82,8 +119,130 @@ fn banner_now(s: &State) -> String {
     }
 }
 
+/// One palette as a card: a tiny window in its colours (background, a panel, an
+/// accent pill, two lines of text), its name, and a delete button when it is the
+/// user's. `off`: listed but not for use (the user's palettes in safe mode).
+fn palette_card(p: &Palette, on: bool, mine: bool, off: bool) -> String {
+    let Some(c) = p.colours() else { return String::new() };
+    // (the colours were read by color::parse and are printed from their numbers)
+    let hex = color::hex;
+    let kind = match (off, mine, p.dark) {
+        (true, ..) => "off in safe mode",
+        (_, true, true) => "yours · dark",
+        (_, true, false) => "yours · light",
+        (_, false, true) => "dark",
+        (_, false, false) => "light",
+    };
+    let del = if mine {
+        format!(
+            r#"<button class="cz-pal-del" data-cz="palette-del:{}" data-tip="delete this palette" aria-label="delete this palette">{}</button>"#,
+            esc(&p.id),
+            icon("delete"),
+        )
+    } else {
+        String::new()
+    };
+    format!(
+        r#"<div class="cz-pal {}"><button class="card-item" data-cz="palette:{}" aria-pressed="{on}" {}>
+        <span class="cz-mock" style="background:{}"><span class="cz-mock-panel" style="background:{};border-color:{}"><i style="background:{}"></i><b style="background:{}"></b><b style="background:{}"></b></span></span>
+        <span class="t">{}<span>{}</span></span>
+        <span class="st">{kind}</span>
+      </button>{del}</div>"#,
+        if on { "on" } else { "" },
+        esc(&p.id),
+        if off { "disabled" } else { "" },
+        hex(c.bg),
+        hex(c.panel),
+        hex(c.line),
+        hex(c.accent),
+        hex(c.text),
+        hex(c.subtext),
+        if on { icon("check") } else { String::new() },
+        esc(&p.name),
+    )
+}
+
+/// The palettes: the grid of cards, the editor ("Make your own") and color.ini
+/// import / export.
+fn palettes_html(s: &State) -> String {
+    let active = theme::active();
+    let mut cards: String = theme::builtins().iter().map(|p| palette_card(p, active == p.id, false, false)).collect();
+    for p in theme::user_palettes() {
+        cards.push_str(&palette_card(&p, active == p.id, true, s.safe_mode));
+    }
+    let grid = format!(
+        r#"{}<div class="cards cz-pals">{cards}</div>{}"#,
+        section_head("Palettes"),
+        // (the Spotify look has no drawn icons)
+        if plain() { "" } else { r#"<p class="cz-hint">the hand-drawn icons keep their own pink ink in every palette</p>"# },
+    );
+    // the Spotify look has its own colours, and safe mode leaves custom ones out:
+    // nothing to make or try there
+    if plain() {
+        return format!(r#"{grid}<p class="cz-hint">palettes recolour the pink looks: picking one leaves the Spotify look</p>"#);
+    }
+    if s.safe_mode {
+        return format!(r#"{grid}<p class="cz-hint">making and importing palettes is off in safe mode</p>"#);
+    }
+    // the editor starts from the colours in use
+    let draft = PAL_DRAFT.with(|d| d.borrow().clone()).unwrap_or_else(|| {
+        let (seeds, dark) = theme::active_seeds();
+        Draft { seeds: seeds.hex(), dark, name: String::new() }
+    });
+    let seeds: String = theme::SEEDS
+        .iter()
+        .zip(&draft.seeds)
+        .map(|((key, label), value)| {
+            // (a colour field only takes "#rrggbb": anything else in a draft is shown as black)
+            let value = color::parse(value).map(color::hex).unwrap_or_else(|| "#000000".into());
+            format!(r#"<label class="cz-seed"><input type="color" id="cz-seed-{key}" value="{value}"><span>{label}</span></label>"#)
+        })
+        .collect();
+    format!(
+        r#"{grid}
+    {make}<div class="cz-editor">
+      <div class="cz-seeds">{seeds}</div>
+      <div class="cz-editor-side">
+        <label class="field">palette name
+          <input type="text" id="cz-pal-name" placeholder="e.g. Cotton Candy" maxlength="30" value="{name}" spellcheck="false" autocomplete="off">
+        </label>
+        {dark}
+        <div class="custom-actions">
+          <button class="chip icon-chip" data-cz="pal:reset">{reset}reset</button>
+          <button class="pink-btn" data-cz="pal:save">save as my palette</button>
+        </div>
+      </div>
+    </div>
+    {ini}<div class="cz-ini">
+      <div class="cz-ini-form">
+        <label class="field">import a color.ini file
+          <input type="file" id="cz-ini-file" accept=".ini,.txt">
+        </label>
+        <label class="field">or paste its text
+          <textarea id="cz-ini-text" rows="6" spellcheck="false" autocomplete="off" placeholder="[my-theme]&#10;text = 3d4a7a&#10;subtext = 7682ad&#10;main = f3f6fd&#10;sidebar = dfe6f7&#10;button = 7fa2ff">{pasted}</textarea>
+        </label>
+      </div>
+      <div class="custom-actions">
+        <button class="chip icon-chip" data-cz="pal:export">{export}copy as color.ini</button>
+        <button class="chip icon-chip" data-cz="pal:import">{import}import</button>
+      </div>
+    </div>"#,
+        make = section_head("Make your own ♡"),
+        name = esc(&draft.name),
+        dark = switch_row("pal:dark", draft.dark, "moon", "Dark palette", "light text on dark panels"),
+        reset = icon("reset"),
+        ini = section_head("color.ini"),
+        pasted = esc(&INI_DRAFT.with(|d| d.borrow().clone())),
+        export = icon("export"),
+        import = icon("import"),
+    )
+}
+
 fn themes_html(s: &State) -> String {
     let choice = crate::theme::choice();
+    // with a palette of its own colours in use, neither Light nor Dark is what the
+    // app wears: the mark is on the palette's card (the theme menu ticks the same way)
+    let stock = matches!(theme::active().as_str(), "strawberry" | "midnight" | "");
     // (look, name, icon, preview: background, second background, panel, accent)
     let looks = [
         ("light", "Light", "sun", ["#ecdff4", "#ecdff4", "#fbf2f8", "#ff9cc5"]),
@@ -94,7 +253,7 @@ fn themes_html(s: &State) -> String {
     let cards: String = looks
         .iter()
         .map(|(id, name, ico, c)| {
-            let on = choice == *id;
+            let on = choice == *id && stock;
             format!(
                 r#"<button class="cz-card {}" data-cz="look:{id}" aria-pressed="{on}">
         <span class="cz-swatch" style="--a:{};--a2:{};--b:{};--c:{}"><i></i></span>
@@ -112,6 +271,7 @@ fn themes_html(s: &State) -> String {
     let title = TITLE_DRAFT.with(|d| d.borrow().clone()).unwrap_or_else(|| store_get("bannerTitle", String::new()));
     format!(
         r#"{look}<div class="cz-cards">{cards}</div>
+    {palettes}
     {banner}<div class="cz-banner">
       <div class="cz-banner-now" id="banner-now" style="background-image:{now}"></div>
       <div class="cz-banner-form">
@@ -128,6 +288,7 @@ fn themes_html(s: &State) -> String {
       </div>
     </div>"#,
         look = section_head("Look"),
+        palettes = palettes_html(s),
         banner = section_head("Banner"),
         now = banner_now(s),
         title = esc(&title),
@@ -188,10 +349,36 @@ pub fn html(s: &State, v: &View) -> String {
 // ---------- what the controls do ----------
 
 /// A click on a `data-cz="action:arg"` control (`el` is that control).
-pub fn click(action: &str, arg: &str, _el: &Element) {
+pub fn click(action: &str, arg: &str, el: &Element) {
     match (action, arg) {
         // (theme::set draws this page again, which moves the mark to the chosen card)
-        ("look", "light" | "dark" | "auto" | "spotify") => crate::theme::set(arg),
+        ("look", "light" | "dark" | "auto" | "spotify") => theme::set(arg),
+        // (so does theme::set_palette)
+        // (a palette that is listed but off, in safe mode, does nothing)
+        ("palette", id) if !el.has_attribute("disabled") => theme::set_palette(id),
+        ("palette-del", id) => {
+            theme::delete_palette(id);
+            toast("palette deleted");
+            redraw();
+        }
+        ("pal", "dark") => {
+            // (switched in place, like the colour fields: the page is not drawn again)
+            let on = attr(el, "aria-checked").as_deref() != Some("true");
+            let _ = el.set_attribute("aria-checked", if on { "true" } else { "false" });
+            draft_from_editor();
+            paint_draft();
+        }
+        ("pal", "save") => save_palette(),
+        ("pal", "reset") => {
+            forget_palette_draft();
+            theme::preview(None);
+            redraw();
+        }
+        ("pal", "import") => {
+            let text = try_el("cz-ini-text").map(|t| t.unchecked_into::<web_sys::HtmlTextAreaElement>().value()).unwrap_or_default();
+            import_ini(&text);
+        }
+        ("pal", "export") => export_ini(),
         ("ext", _) => {
             let on = !ext::on(arg);
             ext::set(arg, on);
@@ -217,14 +404,149 @@ pub fn changed(el: &Element) {
             st(|s| s.pending_banner = Some(pic));
         });
     }
+    if el.id() == "cz-ini-file" {
+        let field: web_sys::HtmlInputElement = el.clone().unchecked_into();
+        let Some(file) = field.files().and_then(|f| f.get(0)) else { return };
+        spawn(async move {
+            let text = read_text(file).await;
+            // (emptied, so picking the same file again after mending it is a change too)
+            field.set_value("");
+            match text {
+                Some(text) => import_ini(&text),
+                None => toast("couldn't read that file (｡•́︿•̀｡)"),
+            }
+        });
+    }
 }
 
-/// An `input` event anywhere on the page (typing).
+/// An `input` event anywhere on the page (typing, or moving in a colour picker).
+/// Nothing here draws the page again: a colour picker that is open would close.
 pub fn input(el: &Element) {
-    if el.id() == "banner-title" {
+    let id = el.id();
+    if id == "banner-title" {
         let text = el.unchecked_ref::<web_sys::HtmlInputElement>().value();
         TITLE_DRAFT.with(|d| *d.borrow_mut() = Some(text));
+    } else if id == "cz-ini-text" {
+        let text = el.unchecked_ref::<web_sys::HtmlTextAreaElement>().value();
+        INI_DRAFT.with(|d| *d.borrow_mut() = text);
+    } else if id == "cz-pal-name" {
+        draft_from_editor();
+    } else if id.starts_with("cz-seed-") {
+        draft_from_editor();
+        // a picker sends a change for every pixel the pointer moves: the app is
+        // repainted once it has rested for 200 ms
+        let t = Timeout::new(200, paint_draft);
+        PREVIEW_TIMER.with(|p| *p.borrow_mut() = Some(t));
     }
+}
+
+// ---------- the palette editor ----------
+
+/// Draws the page again if it is still the Customize page.
+fn redraw() {
+    if st(|s| s.view.name == "customize") {
+        app::render();
+    }
+}
+
+/// What the editor's fields say now (`None` when the editor is not on screen).
+fn read_editor() -> Option<Draft> {
+    let field = |id: &str| try_el(id).map(|e| e.unchecked_into::<web_sys::HtmlInputElement>().value());
+    let mut seeds = Vec::new();
+    for (key, _) in theme::SEEDS {
+        seeds.push(field(&format!("cz-seed-{key}"))?);
+    }
+    let dark = query(&main_el(), r#"[data-cz="pal:dark"]"#).is_some_and(|b| attr(&b, "aria-checked").as_deref() == Some("true"));
+    Some(Draft { seeds, dark, name: field("cz-pal-name")?.trim().to_string() })
+}
+
+/// Remembers the editor's fields, so the page can be drawn again without losing them.
+fn draft_from_editor() {
+    if let Some(d) = read_editor() {
+        PAL_DRAFT.with(|p| *p.borrow_mut() = Some(d));
+    }
+}
+
+/// Paints the app with the draft (not saved: see theme::preview).
+fn paint_draft() {
+    let Some(d) = PAL_DRAFT.with(|d| d.borrow().clone()) else { return };
+    if let Some(seeds) = Seeds::read(&d.seeds) {
+        theme::preview(Some((seeds, d.dark)));
+    }
+}
+
+/// "save as my palette": the editor's colours become a palette of the user's, and
+/// the one in use.
+fn save_palette() {
+    let Some(d) = read_editor() else { return };
+    let Some(seeds) = Seeds::read(&d.seeds) else { return toast("one of those is not a colour (｡•́︿•̀｡)") };
+    if theme::user_palettes().len() >= theme::MAX_USER {
+        return toast("that is a lot of palettes: delete one first~");
+    }
+    let name = if d.name.is_empty() { "my palette".to_string() } else { d.name };
+    let ids = theme::add_palettes(vec![Palette { id: String::new(), name, dark: d.dark, seeds: seeds.hex() }]);
+    let Some(id) = ids.first() else { return toast("couldn't save the palette") };
+    // (set_palette lets the draft go and draws the page again)
+    theme::set_palette(id);
+    toast("palette saved ♡");
+}
+
+/// A color.ini is a few hundred bytes; a text over 256 KB is something else.
+const MAX_INI_BYTES: usize = 256 * 1024;
+
+/// The text of a picked file (not one over `MAX_INI_BYTES`).
+async fn read_text(file: web_sys::File) -> Option<String> {
+    if file.size() > MAX_INI_BYTES as f64 {
+        return None;
+    }
+    // (the same way app::downscale reads the banner picture)
+    let reader = web_sys::FileReader::new().ok()?;
+    let p = js_sys::Promise::new(&mut |resolve, reject| {
+        reader.set_onload(Some(&resolve));
+        reader.set_onerror(Some(&reject));
+    });
+    reader.read_as_text(&file).ok()?;
+    wasm_bindgen_futures::JsFuture::from(p).await.ok()?;
+    reader.result().ok()?.as_string()
+}
+
+/// Every section of a color.ini becomes a palette of the user's. Each colour is
+/// checked (theme::palettes_from_ini); a value that is not one is left out and counted.
+fn import_ini(text: &str) {
+    if text.trim().is_empty() {
+        return toast("paste the text of a color.ini first~");
+    }
+    // (a pasted text gets the same limit as a picked file: see read_text)
+    if text.len() > MAX_INI_BYTES {
+        return toast("that is too long for a color.ini (｡•́︿•̀｡)");
+    }
+    let (list, refused) = theme::palettes_from_ini(text);
+    let left_out = match refused {
+        0 => String::new(),
+        1 => " (1 value is not a colour and was left out)".to_string(),
+        n => format!(" ({n} values are not colours and were left out)"),
+    };
+    if list.is_empty() {
+        return toast(format!("no palette in that text: a section needs main and text colours{left_out}"));
+    }
+    let found = list.len();
+    let added = theme::add_palettes(list).len();
+    if added == 0 {
+        return toast("no room for more palettes: delete one first~");
+    }
+    let no_room = if added < found { " (no room for the rest)" } else { "" };
+    toast(format!("imported {added} palette{} ♡{left_out}{no_room}", if added == 1 { "" } else { "s" }));
+    INI_DRAFT.with(|d| d.borrow_mut().clear());
+    redraw();
+}
+
+/// "copy as color.ini": the colours the editor shows, as one section.
+fn export_ini() {
+    let Some(d) = read_editor() else { return };
+    let Some(seeds) = Seeds::read(&d.seeds) else { return toast("one of those is not a colour (｡•́︿•̀｡)") };
+    // no name typed: the name of the palette in use
+    let name = if d.name.is_empty() { theme::find(&theme::active()).map(|p| p.name).unwrap_or_default() } else { d.name };
+    crate::menu::copy(theme::to_color_ini(&name, &seeds), "color.ini");
 }
 
 /// The title typed on the Themes tab (`None` when the tab is not on screen).
@@ -240,6 +562,15 @@ fn is_safe_flag(part: &str) -> bool {
 /// Was the page opened with "?safe" in its address?
 pub fn safe_in_url() -> bool {
     window().location().search().unwrap_or_default().trim_start_matches('?').split('&').any(is_safe_flag)
+}
+
+/// Does this start run in safe mode ("?safe" in the address, or switched on with
+/// Ctrl+Shift+U)? The state keeps the answer (`State::safe_mode`); this is for the
+/// code that cannot ask the state because it also runs while a page's HTML is
+/// built inside `st` (theme.rs: which palette is in use). The two always agree:
+/// switching safe mode loads the page again.
+pub fn safe_wanted() -> bool {
+    safe_in_url() || store_get("safeMode", false)
 }
 
 /// Safe mode on / off (Ctrl+Shift+U, or the button in its banner): remembers the
