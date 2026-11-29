@@ -177,28 +177,60 @@ pub fn log_path() -> PathBuf {
     data_dir().join("femboy-spotify.log")
 }
 
+/// The log file, opened on the first line and kept open (it used to be opened and
+/// closed again for every single line).
+static LOG: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+/// A log bigger than this starts over; the old one is kept once. Looked at when the
+/// app starts and now and then while it runs (it often stays open for weeks).
+const LOG_MAX: u64 = 1024 * 1024;
+
+/// lines written since the app started (the size is looked at every 500th)
+static LOG_LINES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Puts a log that has grown too big aside as `femboy-spotify.log.old`.
+fn start_log_over_if_big(file: &mut Option<std::fs::File>) {
+    if std::fs::metadata(log_path()).is_ok_and(|m| m.len() > LOG_MAX) {
+        // an open file would follow the rename and keep growing under its new name
+        *file = None;
+        let _ = std::fs::rename(log_path(), log_path().with_extension("log.old"));
+    }
+}
+
 pub fn log(line: &str) {
     use std::io::Write;
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let _ = std::fs::create_dir_all(data_dir());
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(log_path())
-    {
+    let mut file = LOG.lock().unwrap_or_else(|e| e.into_inner());
+    if LOG_LINES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 500 == 499 {
+        start_log_over_if_big(&mut file);
+    }
+    if file.is_none() {
+        // could not open it: tried again with the next line
+        let _ = std::fs::create_dir_all(data_dir());
+        *file = std::fs::OpenOptions::new().create(true).append(true).open(log_path()).ok();
+    }
+    if let Some(f) = file.as_mut() {
         let _ = writeln!(f, "[{secs}] {line}");
     }
 }
 
-struct FileLogger;
+struct FileLogger {
+    /// FEMBOY_DEBUG=1: librespot's chatty debug lines too
+    debug: bool,
+}
 
 impl ::log::Log for FileLogger {
     fn enabled(&self, m: &::log::Metadata) -> bool {
         let ours = m.target().starts_with("librespot") || m.target().starts_with("femboy");
-        m.level() <= if ours { ::log::Level::Debug } else { ::log::Level::Warn }
+        let most = match (ours, self.debug) {
+            (true, true) => ::log::Level::Debug,
+            (true, false) => ::log::Level::Info,
+            (false, _) => ::log::Level::Warn,
+        };
+        m.level() <= most
     }
     fn log(&self, r: &::log::Record) {
         if self.enabled(r.metadata()) {
@@ -208,10 +240,14 @@ impl ::log::Log for FileLogger {
     fn flush(&self) {}
 }
 
-/// Sends `log` crate messages (librespot's internals) to the log file.
+/// Sends `log` crate messages (librespot's internals) to the log file. librespot
+/// writes a debug line for nearly everything it does, all day long; those are only
+/// kept when the app is started with FEMBOY_DEBUG=1.
 pub fn init_file_log() {
-    if ::log::set_boxed_logger(Box::new(FileLogger)).is_ok() {
-        ::log::set_max_level(::log::LevelFilter::Debug);
+    start_log_over_if_big(&mut LOG.lock().unwrap_or_else(|e| e.into_inner()));
+    let debug = std::env::var("FEMBOY_DEBUG").is_ok_and(|v| v == "1");
+    if ::log::set_boxed_logger(Box::new(FileLogger { debug })).is_ok() {
+        ::log::set_max_level(if debug { ::log::LevelFilter::Debug } else { ::log::LevelFilter::Info });
     }
 }
 

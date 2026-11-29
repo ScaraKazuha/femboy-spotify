@@ -8,19 +8,70 @@
 //! are moved by hand instead: 30 frames a second while something lively plays, 15
 //! for the slow idle sway, none while the window is minimized or hidden. They look
 //! the same.
+//!
+//! A frame is kept cheap: the fixed parts of the page are found once, the parts that
+//! pages draw anew are looked up a few times a second, and an ear is only written to
+//! while it twitches.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::f64::consts::PI;
 
-use wasm_bindgen::JsCast;
-use web_sys::Element;
+use gloo_timers::callback::Interval;
+use wasm_bindgen::{JsCast, closure::Closure};
+use web_sys::{Element, MediaQueryList};
 
+use crate::state::st;
 use crate::util::*;
+
+/// The ear groups and when in the 7 s round each one twitches: the main panel, then
+/// the right one, then the sidebar.
+const GROUPS: [(&str, f64); 3] = [(".ears-main", 0.0), (".ears-right", 2.1), (".ears-side", 4.3)];
+
+/// One cat ear.
+struct Ear {
+    el: Element,
+    /// its place in `GROUPS`
+    group: usize,
+    right: bool,
+    /// the transform written last (the same one is not written twice)
+    last: String,
+}
+
+/// The parts of the page that are never drawn anew: found once, in `start`.
+struct Chrome {
+    buddy: Option<Element>,
+    buddy_img: Option<Element>,
+    onair: Option<Element>,
+    ears: Vec<Ear>,
+    /// the groups in a twitch right now (their ears carry the class `twitch`)
+    twitching: [bool; 3],
+    /// "the user asked Windows for less motion", asked once and kept
+    reduced: Option<MediaQueryList>,
+}
+
+/// What pages and dialogs draw anew, as of the last look.
+#[derive(Default)]
+struct Found {
+    /// beating hearts (sign-in cards) and the update dot
+    beating: Vec<Element>,
+    /// the hopping star (while a page loads)
+    hopping: Vec<Element>,
+    /// the banner's stars
+    stars: Vec<Element>,
+}
 
 thread_local! {
     static FRAME: Cell<u64> = const { Cell::new(0) };
     /// the buddy was straightened for the Spotify look (where it does not move)
     static BUDDY_STILL: Cell<bool> = const { Cell::new(false) };
+    /// the Spotify look was on in the last frame that asked the page
+    static PLAIN: Cell<bool> = const { Cell::new(false) };
+    static CHROME: RefCell<Option<Chrome>> = const { RefCell::new(None) };
+    static FOUND: RefCell<Found> = RefCell::default();
+    /// look for what pages drew on the next frame, not only on every 8th
+    static LOOK: Cell<bool> = const { Cell::new(true) };
+    /// the frames' timer; gone while the page is hidden
+    static TIMER: RefCell<Option<Interval>> = const { RefCell::new(None) };
 }
 
 /// 0..1..0 smoothly, over `period` seconds (like `ease-in-out alternate`).
@@ -34,12 +85,8 @@ fn set(e: &Element, prop: &str, value: &str) {
     }
 }
 
-fn reduced_motion() -> bool {
-    window().match_media("(prefers-reduced-motion: reduce)").ok().flatten().is_some_and(|q| q.matches())
-}
-
-/// Seconds into an ear twitch for a group that twitches every 7 s at `offset`
-/// (main panel, then the right one, then the sidebar), if it is twitching now.
+/// Seconds into an ear twitch for a group that twitches every 7 s at `offset`, if
+/// it is twitching now.
 fn twitch_at(t: f64, offset: f64) -> Option<f64> {
     let p = (t - offset).rem_euclid(7.0);
     (p < 1.1).then_some(p)
@@ -66,32 +113,64 @@ fn ear_transform(right: bool, p: f64) -> String {
     format!("{flip}skewX(calc(var(--lean) + {skew:.2}deg)) scaleY({sy:.3})")
 }
 
-fn frame() {
-    if document().hidden() || reduced_motion() {
-        return;
+/// A page was drawn anew: its stars or its loading star are found on the next frame
+/// (they would stand still for a moment otherwise).
+pub fn look_again() {
+    LOOK.with(|l| l.set(true));
+}
+
+/// What is there to move of the things pages and dialogs draw. Picked by what the
+/// page says about them (an open dialog, a dot that is not hidden) instead of
+/// measuring every one. The Spotify look shows no stars and no loading star.
+fn look(plain: bool) -> Found {
+    Found {
+        beating: doc_query_all(".overlay:not(.hidden) .login-heart, .bell-dot:not(.hidden)"),
+        hopping: if plain { Vec::new() } else { doc_query_all(".loading-art") },
+        stars: if plain { Vec::new() } else { doc_query_all(".hero-deco .s") },
     }
+}
+
+fn frame() {
     let n = FRAME.with(|f| {
         f.set(f.get() + 1);
         f.get()
     });
     let t = now_ms() / 1000.0;
-    let buddy = try_el("btn-panel");
-    let vibing = buddy.as_ref().is_some_and(|b| has_class(b, "vibing"));
-    let dj = buddy.as_ref().is_some_and(|b| has_class(b, "dj"));
-    let twitching = [0.0, 2.1, 4.3].iter().any(|o| twitch_at(t, *o).is_some());
-    // what's on screen right now of: beating hearts (sign-in cards), the update dot
-    // and the hopping star (while a page loads)
-    let shown = |sel: &str| -> Vec<Element> {
-        doc_query_all(sel).into_iter().filter(|e| e.get_bounding_client_rect().width() > 0.0).collect()
-    };
-    let beating = shown(".login-heart, .bell-dot");
-    let hopping = shown(".loading-art");
-    let lively = vibing || dj || twitching || !beating.is_empty() || !hopping.is_empty();
-    // the slow idle sway needs only 15 frames a second
-    if !lively && n % 2 == 1 {
+    let (vibing, dj) = st(|s| (s.playing && !s.buffering, s.dj_on));
+    // (no ears in the Spotify look)
+    let twitching = !PLAIN.with(|p| p.get()) && GROUPS.iter().any(|(_, o)| twitch_at(t, *o).is_some());
+    let busy = FOUND.with(|f| {
+        let f = f.borrow();
+        !f.beating.is_empty() || !f.hopping.is_empty()
+    });
+    let looking = n % 8 == 0 || LOOK.with(|l| l.get());
+    // the slow idle sway needs only 15 frames a second: every second frame ends
+    // here, before the page is asked or told anything
+    if !(vibing || dj || twitching || busy || looking) && n % 2 == 1 {
         return;
     }
-    for e in &beating {
+    CHROME.with(|c| {
+        let mut c = c.borrow_mut();
+        let Some(c) = c.as_mut() else { return };
+        if c.reduced.as_ref().is_some_and(|q| q.matches()) {
+            return;
+        }
+        // the Spotify look has plain headphones for a buddy, and no ears or stars
+        let plain = crate::icons::plain();
+        PLAIN.with(|p| p.set(plain));
+        if looking {
+            LOOK.with(|l| l.set(false));
+            FOUND.with(|f| *f.borrow_mut() = look(plain));
+        }
+        FOUND.with(|f| draw_found(&f.borrow(), t));
+        draw_buddy(c, t, vibing, dj, plain);
+        draw_ears(c, t, plain);
+    });
+}
+
+/// The hearts, the loading star and the banner's stars.
+fn draw_found(f: &Found, t: f64) {
+    for e in &f.beating {
         // a heartbeat every 1.4 s: up to 1.12, back, up to 1.08, back
         let k = (t % 1.4) / 1.4;
         let s = match k {
@@ -103,7 +182,7 @@ fn frame() {
         };
         set(e, "transform", &format!("scale({s:.3})"));
     }
-    for e in &hopping {
+    for e in &f.hopping {
         // a little hop with a tilt, once a second
         let k = t % 1.0;
         let (y, r, s) = if k < 0.4 {
@@ -118,80 +197,129 @@ fn frame() {
         };
         set(e, "transform", &format!("translateY({y:.1}px) rotate({r:.1}deg) scale({s:.3})"));
     }
-
-    if let Some(b) = &buddy {
-        // the Spotify look has plain headphones there: an icon, and icons stand still
-        let plain = crate::icons::plain();
-        if plain {
-            // left as it was when the look changed: straighten it, once
-            if !BUDDY_STILL.with(|c| c.replace(true)) {
-                if let Some(img) = query(b, "img") {
-                    set(&img, "transform", "");
-                }
-            }
-        } else if let Some(img) = query(b, "img") {
-            BUDDY_STILL.with(|c| c.set(false));
-            let pressed = b.matches(":active").unwrap_or(false);
-            let tf = if vibing {
-                let s = swing(t, if dj { 0.76 } else { 1.0 });
-                format!("rotate({:.2}deg) translateY({:.2}px) scaleY({:.3})", -9.0 + 18.0 * s, -3.0 * s, 0.97 + 0.05 * s)
-            } else {
-                let s = swing(t, 3.4);
-                format!("rotate({:.2}deg) translateY({:.2}px)", -3.0 + 6.0 * s, -1.5 * s)
-            };
-            set(&img, "transform", &if pressed { format!("{tf} scale(.9)") } else { tf });
-        }
-        // the floating ♪ (the ::after reads these)
-        if vibing {
-            let p = (t % 1.6) / 1.6;
-            let e = 1.0 - (1.0 - p) * (1.0 - p);
-            let o = if p < 0.25 { p / 0.25 } else { 1.0 - (p - 0.25) / 0.75 };
-            set(b, "--note-o", &format!("{o:.2}"));
-            set(b, "--note-x", &format!("{:.1}px", 10.0 * e));
-            set(b, "--note-y", &format!("{:.1}px", 8.0 - 26.0 * e));
-            set(b, "--note-r", &format!("{:.1}deg", 18.0 * e));
-        }
-        // the badge's glow breathes from its violet to the accent and back, in the
-        // look's own colours (the Spotify look's badge has no glow)
-        if dj && !plain {
-            if let Some(badge) = query(b, ".onair") {
-                let s = swing(t, 2.4);
-                set(&badge, "--onair-blur", &format!("{:.1}px", 6.0 + 10.0 * s));
-                set(
-                    &badge,
-                    "--onair-glow",
-                    &format!(
-                        "color-mix(in srgb, color-mix(in srgb, var(--pink-2) {:.0}%, var(--dj)) {:.0}%, transparent)",
-                        100.0 * s,
-                        40.0 + 50.0 * s
-                    ),
-                );
-            }
-        }
+    // the stars twinkle, each a little after the one before
+    for (i, s) in f.stars.iter().enumerate() {
+        let k = swing(t - i as f64 * 0.37, 3.0);
+        set(s, "opacity", &format!("{:.2}", 1.0 - 0.55 * k));
+        set(s, "transform", &format!("scale({:.3})", 1.0 - 0.25 * k));
     }
+}
 
-    for (group, offset) in [(".ears-main", 0.0), (".ears-right", 2.1), (".ears-side", 4.3)] {
-        let p = twitch_at(t, offset).unwrap_or(9.0);
-        for ear in doc_query_all(&format!("{group} .ear")) {
-            let right = has_class(&ear, "r");
-            // the right ear follows 0.35 s later
-            set(&ear, "transform", &ear_transform(right, if right { p - 0.35 } else { p }));
+/// The buddy's sway or bop, its floating note and the DJ X badge's glow.
+fn draw_buddy(c: &Chrome, t: f64, vibing: bool, dj: bool, plain: bool) {
+    let (Some(b), Some(img)) = (&c.buddy, &c.buddy_img) else { return };
+    if plain {
+        // an icon, and icons stand still. Left as it was when the look changed:
+        // straighten it, once
+        if !BUDDY_STILL.with(|s| s.replace(true)) {
+            set(img, "transform", "");
         }
+    } else {
+        BUDDY_STILL.with(|s| s.set(false));
+        let pressed = b.matches(":active").unwrap_or(false);
+        let tf = if vibing {
+            let s = swing(t, if dj { 0.76 } else { 1.0 });
+            format!("rotate({:.2}deg) translateY({:.2}px) scaleY({:.3})", -9.0 + 18.0 * s, -3.0 * s, 0.97 + 0.05 * s)
+        } else {
+            let s = swing(t, 3.4);
+            format!("rotate({:.2}deg) translateY({:.2}px)", -3.0 + 6.0 * s, -1.5 * s)
+        };
+        set(img, "transform", &if pressed { format!("{tf} scale(.9)") } else { tf });
     }
-
-    // the banner's stars, each a little after the one before
-    if let Some(deco) = query(&main_el(), ".hero-deco") {
-        for (i, s) in query_all(&deco, ":scope > span").into_iter().enumerate() {
-            if !has_class(&s, "s") {
-                continue;
-            }
-            let k = swing(t - i as f64 * 0.37, 3.0);
-            set(&s, "opacity", &format!("{:.2}", 1.0 - 0.55 * k));
-            set(&s, "transform", &format!("scale({:.3})", 1.0 - 0.25 * k));
+    // the floating ♪ (the ::after reads these)
+    if vibing {
+        let p = (t % 1.6) / 1.6;
+        let e = 1.0 - (1.0 - p) * (1.0 - p);
+        let o = if p < 0.25 { p / 0.25 } else { 1.0 - (p - 0.25) / 0.75 };
+        set(b, "--note-o", &format!("{o:.2}"));
+        set(b, "--note-x", &format!("{:.1}px", 10.0 * e));
+        set(b, "--note-y", &format!("{:.1}px", 8.0 - 26.0 * e));
+        set(b, "--note-r", &format!("{:.1}deg", 18.0 * e));
+    }
+    // the badge's glow breathes: the glow itself is drawn once (the badge's ::after)
+    // and only fades in and out here (the Spotify look's badge has no glow)
+    if dj && !plain {
+        if let Some(badge) = &c.onair {
+            set(badge, "--onair-o", &format!("{:.2}", 0.35 + 0.65 * swing(t, 2.4)));
         }
     }
 }
 
+/// An ear is written to only while its group twitches, and once more on the frame
+/// after: back to the resting pose of the style sheet. While it moves it carries the
+/// class `twitch`, which gives it a layer of its own for that second.
+fn draw_ears(c: &mut Chrome, t: f64, plain: bool) {
+    for (g, (_, offset)) in GROUPS.iter().enumerate() {
+        let p = if plain { None } else { twitch_at(t, *offset) };
+        let was = c.twitching[g];
+        if p.is_none() && !was {
+            continue;
+        }
+        for ear in c.ears.iter_mut().filter(|e| e.group == g) {
+            let tf = match p {
+                // the right ear follows 0.35 s later
+                Some(p) => ear_transform(ear.right, if ear.right { p - 0.35 } else { p }),
+                None => String::new(),
+            };
+            if p.is_some() && !was {
+                add_class(&ear.el, "twitch");
+            }
+            if ear.last != tf {
+                set(&ear.el, "transform", &tf);
+                ear.last = tf;
+            }
+            if p.is_none() {
+                remove_class(&ear.el, "twitch");
+            }
+        }
+        c.twitching[g] = p.is_some();
+    }
+}
+
+/// Starts the frames, or stops them: stopped, nothing in this file runs at all.
+fn run(on: bool) {
+    TIMER.with(|t| {
+        let mut t = t.borrow_mut();
+        if !on {
+            *t = None;
+        } else if t.is_none() {
+            *t = Some(Interval::new(33, frame));
+        }
+    });
+}
+
 pub fn start() {
-    gloo_timers::callback::Interval::new(33, frame).forget();
+    let buddy = try_el("btn-panel");
+    let mut ears = Vec::new();
+    for (group, (sel, _)) in GROUPS.iter().enumerate() {
+        for el in doc_query_all(&format!("{sel} .ear")) {
+            let right = has_class(&el, "r");
+            ears.push(Ear { el, group, right, last: String::new() });
+        }
+    }
+    let chrome = Chrome {
+        buddy_img: buddy.as_ref().and_then(|b| query(b, "img")),
+        onair: buddy.as_ref().and_then(|b| query(b, ".onair")),
+        buddy,
+        ears,
+        twitching: [false; 3],
+        reduced: window().match_media("(prefers-reduced-motion: reduce)").ok().flatten(),
+    };
+    CHROME.with(|c| *c.borrow_mut() = Some(chrome));
+
+    // no frames while nobody can see them (the window is minimized, or the page is in
+    // a browser tab in the background); back on screen everything is drawn at once
+    // instead of a frame, and a quarter second for the time bar, later
+    let seen = Closure::<dyn FnMut()>::new(|| {
+        let hidden = document().hidden();
+        run(!hidden);
+        if !hidden {
+            look_again();
+            frame();
+            crate::app::tick();
+        }
+    });
+    let _ = document().add_event_listener_with_callback("visibilitychange", seen.as_ref().unchecked_ref());
+    seen.forget();
+    run(!document().hidden());
 }

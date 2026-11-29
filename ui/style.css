@@ -783,7 +783,9 @@ img { display: block; }
   filter: drop-shadow(0 2px 3px rgba(var(--shadow-rgb), .3));
   pointer-events: none;
   /* sways and bops, and shrinks while pressed: moved by src/motion.rs (an endless CSS
-     animation redraws 240x a second) */
+     animation redraws 240x a second). It moves on every frame, so it gets a layer of
+     its own: moving it then repaints nothing around it */
+  will-change: transform;
 }
 .buddy:hover img { animation: buddy-wiggle .55s ease-in-out; }
 
@@ -816,13 +818,25 @@ img { display: block; }
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
-  /* the glow breathes between the two colours of the badge: src/motion.rs */
-  box-shadow: 0 0 0 2px var(--onair-ring, #fff), 0 0 var(--onair-blur, 12px) var(--onair-glow, color-mix(in srgb, var(--dj) 60%, transparent));
+  /* the white ring; the glow around it is the ::after below */
+  box-shadow: 0 0 0 2px var(--onair-ring, #fff);
   opacity: 0;
   pointer-events: none;
   transition: opacity .2s, transform .2s;
 }
 .buddy.dj .onair { opacity: 1; transform: translateX(-50%) scale(1); }
+/* The glow breathes. It is one fixed shadow in one colour, and src/motion.rs only
+   fades it in and out (--onair-o): cheaper than a shadow whose size and colour change
+   on every frame. It starts outside the ring, so the ring stays white. */
+.buddy .onair::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  box-shadow: 0 0 12px 1px color-mix(in srgb, var(--dj) 85%, transparent);
+  opacity: var(--onair-o, .6);
+  pointer-events: none;
+}
 .tile .dj-art { background: var(--art-grad); object-fit: contain; padding: 2px; }
 .card-item .cov.dj-art { object-fit: contain; background: var(--art-grad); padding: 8px; }
 
@@ -995,7 +1009,10 @@ img { display: block; }
   background: var(--ear) center bottom / 100% 100% no-repeat;
   transform-origin: 50% 100%;
 }
-/* twitches now and then: moved by src/motion.rs */
+/* twitches now and then: moved by src/motion.rs, which marks it "twitch" for that
+   second. Only then does it get a layer of its own: six ears with a layer each, all
+   day long, would cost graphics memory for nothing */
+.ear.twitch { will-change: transform; }
 .ear.l { left: 9%; transform: skewX(var(--lean)); }
 .ear.r { right: 9%; transform: scaleX(-1) skewX(var(--lean)); }
 .ears-side .ear { --w: 20px; }
@@ -1372,7 +1389,7 @@ img.cover-placeholder { width: 100%; height: 100%; }
 
 /* empty screens and loading */
 .empty-art { width: 170px; height: 170px; margin: 0 auto 12px; display: block; filter: drop-shadow(0 8px 16px rgba(var(--shadow-rgb), .15)); }
-.loading-art { width: 64px; height: 64px; margin: 0 auto 14px; display: block; } /* hops: src/motion.rs */
+.loading-art { width: 64px; height: 64px; margin: 0 auto 14px; display: block; will-change: transform; } /* hops: src/motion.rs (a layer of its own, as the buddy) */
 .empty.small .empty-art { width: 110px; height: 110px; }
 
 /* picture icons are colourful already: no tinting, a little bigger than line icons */
@@ -1475,8 +1492,21 @@ img.cover-placeholder { width: 100%; height: 100%; }
    picture layers change, so the painted banner keeps its size) */
 [data-theme="dark"] .hero { background-image: linear-gradient(180deg, var(--hero-1), var(--hero-2) 55%, var(--hero-3)); }
 [data-theme="dark"] .hero-title { text-shadow: none; }
-/* dark picture icons (back arrow, more, sort...) stay readable on the dark panels */
-[data-theme="dark"] .ico.art { filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--plum) 55%, transparent)); }
+/* dark picture icons (back arrow, more, sort...) stay readable on the dark panels.
+   Only where such icons are (the bars around the page, a list's buttons, menus): as
+   a rule for every picture icon it also put a filter on three icons in every song
+   row, which a long list pays for while it scrolls. A row's "•••" gets it while the
+   row shows it (pointer or keyboard on the row). */
+[data-theme="dark"] .topbar .ico.art,
+[data-theme="dark"] .sidebar .ico.art,
+[data-theme="dark"] .list-actions .ico.art,
+[data-theme="dark"] .head-more .ico.art,
+[data-theme="dark"] .tabs-more .ico.art,
+[data-theme="dark"] .menu-item .ico.art,
+[data-theme="dark"] .sort-btn .ico.art,
+[data-theme="dark"] .trow:hover .tmore .ico.art,
+[data-theme="dark"] .trow:focus-within .tmore .ico.art,
+[data-theme="dark"] .trow.menu-open .tmore .ico.art { filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--plum) 55%, transparent)); }
 [data-theme="dark"] .side-btn.active > .ico.art,
 [data-theme="dark"] .icon-btn.active > .ico.art { filter: drop-shadow(0 0 6px rgba(var(--glow-rgb), .8)); }
 
@@ -1634,6 +1664,7 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 [data-look="spotify"] .dev.active { background: #2a2a2a; color: #1ed760; }
 [data-look="spotify"] .login-error { background: #3a1114; border: 0; color: #ffb4ab; }
 [data-look="spotify"] .buddy .onair { background: #1ed760; color: #000; box-shadow: none; }
+[data-look="spotify"] .buddy .onair::after { display: none; }
 [data-look="spotify"] .add-btn.saved { color: #1ed760; }
 [data-look="spotify"] .add-btn .ico { width: 22px; height: 22px; }
 [data-look="spotify"] .hero-play { background: #1ed760; border: 0; color: #000; width: 64px; height: 64px; box-shadow: 0 8px 16px rgba(0, 0, 0, .3); }
@@ -1661,7 +1692,7 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 [data-look="spotify"] img[src$="art/headphones.png"] {
   content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M19 60V48a31 31 0 0 1 62 0v12' fill='none' stroke='%23b3b3b3' stroke-width='7' stroke-linecap='round'/%3E%3Crect x='11' y='54' width='18' height='30' rx='7' fill='%23b3b3b3'/%3E%3Crect x='71' y='54' width='18' height='30' rx='7' fill='%23b3b3b3'/%3E%3C/svg%3E");
 }
-[data-look="spotify"] .buddy img { filter: none; }
+[data-look="spotify"] .buddy img { filter: none; will-change: auto; } /* stands still here: no layer */
 [data-look="spotify"] .empty-art, [data-look="spotify"] .loading-art { display: none; }
 
 /* ───────── a page's "•••" where there is no row of buttons ───────── */

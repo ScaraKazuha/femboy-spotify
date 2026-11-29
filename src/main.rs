@@ -313,7 +313,9 @@ struct LocalSpotify {
 }
 
 /// Is the official Spotify app open on this computer? (DJ X only talks there.)
-#[tauri::command]
+/// Async: asking Windows for its process list takes a moment, and the window's own
+/// thread must not wait for it.
+#[tauri::command(async)]
 fn local_spotify() -> LocalSpotify {
     let name = std::env::var("COMPUTERNAME").unwrap_or_default();
     #[cfg(windows)]
@@ -484,14 +486,33 @@ const HOME_SCRAPER: &str = r#"
     for (let i = 0; i < n; i++) setTimeout(() => { document.title = `femboy-home:${i}/${n}:` + json.slice(i * size, (i + 1) * size); }, i * 150);
     setTimeout(() => { if (document.title.startsWith('femboy-home:')) document.title = orig; }, n * 150 + 50);
   };
+  // A look every 2.5 s until the shelves are in and have stayed the same for half a
+  // minute (the page fills in its shelves and pictures bit by bit), then one look
+  // every 10 minutes. A look that finds them changed goes back to 2.5 s until the
+  // new ones are in.
+  let timer = 0, slow = false, calm = 0;
+  const pace = (s) => {
+    slow = s;
+    calm = 0;
+    clearInterval(timer);
+    timer = setInterval(tick, s ? 600000 : 2500);
+  };
   const tick = () => {
+    // the shelves are on the home page only ("/", or "/intl-xx/" where Spotify adds a language)
+    if (!/^\/(intl-[a-z-]+\/?)?$/i.test(location.pathname)) return;
     const shelves = scrape();
     const json = JSON.stringify(shelves);
     // send once the page has settled (same result twice in a row)
     if (shelves.length && json === last && json !== sent) { sent = json; send(json); }
     last = json;
+    if (json !== sent) {
+      if (slow) pace(false);
+      calm = 0;
+    } else if (!slow && ++calm >= 12) {
+      pace(true);
+    }
   };
-  setInterval(tick, 2500);
+  pace(false);
 })();
 "#;
 
@@ -665,6 +686,29 @@ fn fit_zoom(window: &tauri::Window) {
     let zoom = (zoom * 100.0).round() / 100.0;
     if let Some(w) = window.app_handle().get_webview_window("main") {
         let _ = w.set_zoom(zoom);
+    }
+}
+
+/// The main window's page is hidden right now (its window is minimized).
+static MAIN_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// WebView2 is not told when its window is minimized, so the page thought it was
+/// still on screen and kept drawing (11-13 % of a core for a window nobody sees).
+/// Hiding the page itself makes `document.hidden` true: the page stops its
+/// animations and WebView2 can let go of what it had drawn. Only ever the main
+/// window's page: hiding the player's stops the music.
+fn set_main_hidden(app: &AppHandle, hidden: bool) {
+    if MAIN_HIDDEN.swap(hidden, std::sync::atomic::Ordering::SeqCst) == hidden {
+        return;
+    }
+    let Some(main) = app.get_webview_window("main") else { return };
+    let page: &tauri::Webview = main.as_ref();
+    if hidden {
+        let _ = page.hide();
+    } else {
+        let _ = page.show();
+        // the keyboard goes back to the page (shortcuts work right after a restore)
+        let _ = page.set_focus();
     }
 }
 
@@ -974,6 +1018,7 @@ fn main() {
                 let _ = main.unminimize();
                 let _ = main.show();
                 let _ = main.set_focus();
+                set_main_hidden(app, false);
             }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -992,10 +1037,19 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "main"
-                && matches!(event, WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. })
-            {
-                fit_zoom(window);
+            if window.label() == "main" {
+                match event {
+                    // minimizing and restoring both arrive as a resize; the page is
+                    // shown again before it is zoomed to the window
+                    WindowEvent::Resized(_) => {
+                        set_main_hidden(window.app_handle(), window.is_minimized().unwrap_or(false));
+                        fit_zoom(window);
+                    }
+                    WindowEvent::ScaleFactorChanged { .. } => fit_zoom(window),
+                    // some ways back from the taskbar bring no resize
+                    WindowEvent::Focused(true) => set_main_hidden(window.app_handle(), false),
+                    _ => {}
+                }
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == PLAYER {

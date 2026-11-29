@@ -11,13 +11,6 @@ pub const HOME: &str = "https://open.spotify.com/";
 /// Spotify's sign-in, continuing to the player.
 pub const LOGIN: &str = "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
 
-/// The main window's WebView2 arguments (`tauri.conf.json` has them; every webview in
-/// one data folder must use the same). Tauri's default, plus: music may start without a
-/// click, and nothing gets throttled while the window is in the background.
-pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
-     --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
-     --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
-
 /// The app's WebView2 data folder (Tauri's, for the main window).
 pub fn data_dir() -> std::path::PathBuf {
     dirs::data_local_dir()

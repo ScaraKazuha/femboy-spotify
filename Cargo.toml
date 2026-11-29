@@ -42,3 +42,13 @@ base64 = "0.22"
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }
+
+# The installed app: built for size (a smaller exe and a smaller update download).
+# Thin LTO keeps the release build on CI short; strip = "debuginfo" keeps function
+# names, so a panic line in the log file still says where it happened. Panics still
+# unwind (the default).
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"

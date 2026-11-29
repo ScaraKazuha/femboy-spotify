@@ -20,6 +20,7 @@ pub fn render() {
     let html = st(views::page_html);
     let main = main_el();
     main.set_inner_html(&html);
+    crate::motion::look_again();
     hydrate(&main);
     fit_hero_title();
     update_sidebar();
