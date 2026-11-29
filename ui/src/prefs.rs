@@ -8,13 +8,13 @@ use crate::bridge::{invoke, invoke_unit};
 use crate::util::{spawn, toast};
 
 /// Every localStorage key that is a customization setting. Backup and reset go
-/// through this list, so a new setting must be added here.
-#[allow(dead_code)] // first read by the Backup tab
-pub const KEYS: &[&str] = &["theme", "themeTouched", "banner", "bannerOn", "bannerTitle", "ext", "customizeTab", "palette", "palettes"];
+/// through this list, so a new setting must be added here (and gets its check in
+/// backup.rs, where a backup is read).
+pub const KEYS: &[&str] =
+    &["theme", "themeTouched", "banner", "bannerOn", "bannerTitle", "ext", "customizeTab", "palette", "palettes", "snippets", "userSnippets"];
 
 /// Reads a value from the app's store (names: see KV_NAMES in src/main.rs). Nothing
 /// stored, or something unreadable, gives the default.
-#[allow(dead_code)] // first used by the extensions that keep data (trash bin, bookmarks...)
 pub async fn kv_get<T: DeserializeOwned + Default>(name: &str) -> T {
     let Ok(Some(text)) = invoke::<Option<String>>("kv_get", json!({ "name": name })).await else { return T::default() };
     match serde_json::from_str(&text) {
@@ -24,23 +24,29 @@ pub async fn kv_get<T: DeserializeOwned + Default>(name: &str) -> T {
     }
 }
 
-/// Saves a value in the app's store, in the background. `&()` deletes it.
-#[allow(dead_code)]
-pub fn kv_set<T: Serialize>(name: &str, v: &T) {
-    let Ok(mut value) = serde_json::to_string(v) else { return };
+/// Saves a value in the app's store and waits until it is written (what comes next
+/// may load the page again). `&()` deletes it.
+pub async fn kv_put<T: Serialize>(name: &str, v: &T) -> Result<(), String> {
+    let mut value = serde_json::to_string(v).map_err(|e| e.to_string())?;
     if value == "null" {
         value.clear(); // an empty value = delete the file
     }
+    invoke_unit("kv_set", json!({ "name": name, "value": value })).await
+}
+
+/// Saves a value in the app's store, in the background. `&()` deletes it.
+pub fn kv_set<T: Serialize>(name: &str, v: &T) {
+    let Ok(value) = serde_json::to_value(v) else { return };
     let name = name.to_string();
     spawn(async move {
-        if let Err(e) = invoke_unit("kv_set", json!({ "name": name, "value": value })).await {
+        if let Err(e) = kv_put(&name, &value).await {
             toast(format!("couldn't save {name}: {e}"));
         }
     });
 }
 
 /// Adds one line to a store that only grows (the play log), in the background.
-#[allow(dead_code)]
+#[allow(dead_code)] // first used by the play log
 pub fn kv_append(name: &str, line: String) {
     let name = name.to_string();
     spawn(async move {

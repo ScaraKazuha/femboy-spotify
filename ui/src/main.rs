@@ -3,8 +3,10 @@
 //! Tauri commands and events.
 
 mod app;
+mod backup;
 mod bridge;
 mod color;
+mod css_safe;
 mod customize;
 mod demo;
 mod events;
@@ -13,6 +15,7 @@ mod icons;
 mod menu;
 mod motion;
 mod prefs;
+mod snippets;
 mod spot_icons;
 mod state;
 mod theme;
@@ -31,6 +34,8 @@ fn main() {
     // the theme first, so the page never flashes the wrong one
     theme::apply(false);
     theme::watch_system();
+    // the snippets that are switched on, on top of the theme (not in safe mode)
+    snippets::apply();
 
     tips::setup();
     icons::hydrate_page();
@@ -50,6 +55,10 @@ fn main() {
     app::apply_banner();
     app::render();
     app::render_now();
+    // the custom CSS is a file in the app's store: read once the page is drawn
+    spawn(snippets::load_user_css());
+    // a backup was restored (or everything reset) just before this start: say so
+    backup::after_reload();
     gloo_timers::callback::Interval::new(250, app::tick).forget();
     motion::start();
     spawn(app::check_for_update());

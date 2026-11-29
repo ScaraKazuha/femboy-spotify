@@ -986,6 +986,97 @@ fn kv_append(name: String, line: String) -> CmdResult<()> {
     f.write_all(format!("{line}\n").as_bytes()).map_err(err)
 }
 
+// ---------- backup file, log file ----------
+
+/// the longest backup the page may hand over (its banner picture and custom CSS fit)
+const BACKUP_MAX: usize = 8 * 1024 * 1024;
+
+/// Today's date here (year, month, day), for the name of the backup file.
+#[cfg(windows)]
+fn today() -> (i64, u32, u32) {
+    /// Windows' SYSTEMTIME
+    #[repr(C)]
+    #[derive(Default)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetLocalTime(time: *mut SystemTime);
+    }
+    let mut t = SystemTime::default();
+    unsafe { GetLocalTime(&mut t) };
+    (i64::from(t.year), u32::from(t.month), u32::from(t.day))
+}
+
+/// (elsewhere: the date in UTC)
+#[cfg(not(windows))]
+fn today() -> (i64, u32, u32) {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    date_of_day((secs / 86_400) as i64)
+}
+
+/// The date of a day counted from 1 January 1970 (the usual "civil from days" sums).
+#[cfg_attr(windows, allow(dead_code))] // Windows is asked for the local date instead
+fn date_of_day(day: i64) -> (i64, u32, u32) {
+    let z = day + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    (yoe + era * 400 + i64::from(m <= 2), m as u32, d as u32)
+}
+
+/// Writes the page's backup (see ui/src/backup.rs) as a file into the Documents
+/// folder and gives back where it is. The name is made here: the page only hands
+/// over the text, and only a text that reads as a backup is written.
+#[tauri::command(async)]
+fn export_config(json: String) -> CmdResult<String> {
+    if json.len() > BACKUP_MAX {
+        return Err("the backup is too big to save".into());
+    }
+    let is_backup = serde_json::from_str::<serde_json::Value>(&json).is_ok_and(|v| v["app"] == "femboy-spotify");
+    if !is_backup {
+        return Err("that is not a backup".into());
+    }
+    let (y, m, d) = today();
+    let dir = dirs::document_dir().unwrap_or_else(auth::data_dir);
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let path = dir.join(format!("femboy-spotify-backup-{y:04}-{m:02}-{d:02}.json"));
+    std::fs::write(&path, json).map_err(err)?;
+    Ok(path.display().to_string())
+}
+
+/// Shows the log file in Explorer, selected (to attach it to a bug report). Async:
+/// starting Explorer takes a moment, and the window's own thread must not wait.
+#[tauri::command(async)]
+fn reveal_log() -> CmdResult<()> {
+    let path = auth::log_path();
+    if !path.exists() {
+        return Err("there is no log file yet".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        // (not waited for: Explorer answers through a window, not an exit code)
+        std::process::Command::new("explorer.exe").arg("/select,").arg(&path).creation_flags(CREATE_NO_WINDOW).spawn().map(|_| ()).map_err(err)
+    }
+    #[cfg(not(windows))]
+    {
+        Err("only on Windows".into())
+    }
+}
+
 /// Tells Windows which app this process is. The installer's Start-menu shortcut carries
 /// the same AppUserModelID, so the taskbar ties our window to it and shows its icon
 /// (otherwise Explorer may keep a stale blank icon for the exe path after an update).
@@ -1132,6 +1223,8 @@ fn main() {
             kv_get,
             kv_set,
             kv_append,
+            export_config,
+            reveal_log,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start femboy spotify");
@@ -1176,5 +1269,24 @@ mod tests {
         assert_eq!(one, format!("{}\n{}\n", r#"{"m":"a","n":"new name"}"#, r#"{"t":3,"u":"a","ms":1000}"#));
         // a tidy log stays as it is
         assert_eq!(compact_plays(&one, 10), one);
+    }
+
+    #[test]
+    fn days_become_dates() {
+        assert_eq!(date_of_day(0), (1970, 1, 1));
+        assert_eq!(date_of_day(59), (1970, 3, 1));
+        // a leap day, the day after it, and the last day of a year
+        assert_eq!(date_of_day(19_782), (2024, 2, 29));
+        assert_eq!(date_of_day(19_783), (2024, 3, 1));
+        assert_eq!(date_of_day(20_453), (2025, 12, 31));
+        let (y, m, d) = today();
+        assert!(y >= 2025 && (1..=12).contains(&m) && (1..=31).contains(&d));
+    }
+
+    #[test]
+    fn only_a_backup_is_written_as_one() {
+        assert!(export_config("hello".into()).is_err());
+        assert!(export_config(r#"{ "app": "something else" }"#.into()).is_err());
+        assert!(export_config("x".repeat(BACKUP_MAX + 1)).is_err());
     }
 }

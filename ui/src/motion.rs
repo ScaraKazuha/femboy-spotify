@@ -72,6 +72,21 @@ thread_local! {
     static LOOK: Cell<bool> = const { Cell::new(true) };
     /// the frames' timer; gone while the page is hidden
     static TIMER: RefCell<Option<Interval>> = const { RefCell::new(None) };
+    /// "Lite mode" is on (the extension's switch, kept here so a frame need not ask
+    /// the state): the ears and the banner's stars are hidden and not moved
+    static LITE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Lite mode on / off: <html> gets the class `lite` (style.css hides the ears and
+/// the banner's sparkles with it) and the frames stop, or start, moving them. Called
+/// by the extension's switch at once, and once at start.
+pub fn set_lite(on: bool) {
+    LITE.with(|l| l.set(on));
+    if let Some(root) = document().document_element() {
+        toggle(&root, "lite", on);
+    }
+    // switched off: the stars are found again on the next frame
+    look_again();
 }
 
 /// 0..1..0 smoothly, over `period` seconds (like `ease-in-out alternate`).
@@ -121,12 +136,13 @@ pub fn look_again() {
 
 /// What is there to move of the things pages and dialogs draw. Picked by what the
 /// page says about them (an open dialog, a dot that is not hidden) instead of
-/// measuring every one. The Spotify look shows no stars and no loading star.
-fn look(plain: bool) -> Found {
+/// measuring every one. The Spotify look shows no stars and no loading star; Lite
+/// mode hides the stars.
+fn look(plain: bool, lite: bool) -> Found {
     Found {
         beating: doc_query_all(".overlay:not(.hidden) .login-heart, .bell-dot:not(.hidden)"),
         hopping: if plain { Vec::new() } else { doc_query_all(".loading-art") },
-        stars: if plain { Vec::new() } else { doc_query_all(".hero-deco .s") },
+        stars: if plain || lite { Vec::new() } else { doc_query_all(".hero-deco .s") },
     }
 }
 
@@ -137,8 +153,9 @@ fn frame() {
     });
     let t = now_ms() / 1000.0;
     let (vibing, dj) = st(|s| (s.playing && !s.buffering, s.dj_on));
-    // (no ears in the Spotify look)
-    let twitching = !PLAIN.with(|p| p.get()) && GROUPS.iter().any(|(_, o)| twitch_at(t, *o).is_some());
+    let lite = LITE.with(|l| l.get());
+    // (no ears in the Spotify look, and none to move in Lite mode)
+    let twitching = !lite && !PLAIN.with(|p| p.get()) && GROUPS.iter().any(|(_, o)| twitch_at(t, *o).is_some());
     let busy = FOUND.with(|f| {
         let f = f.borrow();
         !f.beating.is_empty() || !f.hopping.is_empty()
@@ -160,11 +177,13 @@ fn frame() {
         PLAIN.with(|p| p.set(plain));
         if looking {
             LOOK.with(|l| l.set(false));
-            FOUND.with(|f| *f.borrow_mut() = look(plain));
+            FOUND.with(|f| *f.borrow_mut() = look(plain, lite));
         }
         FOUND.with(|f| draw_found(&f.borrow(), t));
         draw_buddy(c, t, vibing, dj, plain);
-        draw_ears(c, t, plain);
+        // (an ear caught in a twitch when Lite mode comes on is set back to rest
+        // by this call, like one in the Spotify look)
+        draw_ears(c, t, plain || lite);
     });
 }
 
@@ -306,6 +325,8 @@ pub fn start() {
         reduced: window().match_media("(prefers-reduced-motion: reduce)").ok().flatten(),
     };
     CHROME.with(|c| *c.borrow_mut() = Some(chrome));
+    // Lite mode as it was left (after this only its switch says so: ext::toggled)
+    set_lite(st(|s| s.ext.contains("lite")));
 
     // no frames while nobody can see them (the window is minimized, or the page is in
     // a browser tab in the background); back on screen everything is drawn at once

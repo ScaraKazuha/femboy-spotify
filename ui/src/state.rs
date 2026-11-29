@@ -168,6 +168,8 @@ pub struct State {
     pub safe_mode: bool,
     /// the song Spotify last confirmed as playing (the one on screen may be a click ahead)
     pub confirmed_uri: String,
+    /// ids of the built-in snippets that are on (see snippets.rs)
+    pub snippets_on: HashSet<String>,
 }
 
 impl State {
@@ -226,6 +228,7 @@ impl State {
             ext: crate::ext::load(),
             safe_mode: crate::customize::safe_wanted(),
             confirmed_uri: String::new(),
+            snippets_on: crate::snippets::load(),
         }
     }
 

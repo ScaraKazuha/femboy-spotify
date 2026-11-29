@@ -167,20 +167,28 @@ pub const WINDOW_FIRST: usize = 40;
 /// a row's height until the real one is measured
 pub const ROW_H: f64 = 60.0;
 
-/// How the rows of the list page `v` are drawn. (`_s`: extensions and snippets
-/// switch columns on and off from here.)
-pub fn row_opts(_s: &State, v: &View, len: usize) -> RowOpts {
+/// The columns every list of songs starts from: the usual ones, without those a
+/// snippet hides. Extensions and snippets switch columns on and off here, so the
+/// lists that are not a list page (search, an artist's songs, the queue, history)
+/// follow too.
+pub fn base_opts(s: &State) -> RowOpts {
+    RowOpts { album: !crate::snippets::is_on(s, "hide-album"), ..Default::default() }
+}
+
+/// How the rows of the list page `v` are drawn.
+pub fn row_opts(s: &State, v: &View, len: usize) -> RowOpts {
     let window = (len > WINDOW_FROM).then(|| {
         let (a, b) = if v.win.1 == 0 { (0, WINDOW_FIRST) } else { v.win };
         let b = b.min(len);
         (a.min(b), b, if v.row_h > 0.0 { v.row_h } else { ROW_H })
     });
+    let base = base_opts(s);
     RowOpts {
-        album: v.kind != "album",
-        dates: v.kind == "liked" || v.kind == "playlist",
+        album: base.album && v.kind != "album",
+        dates: (v.kind == "liked" || v.kind == "playlist") && !crate::snippets::is_on(s, "hide-date"),
         window,
         selected: v.selected,
-        ..Default::default()
+        ..base
     }
 }
 
@@ -615,7 +623,7 @@ fn search_html(s: &State, v: &View) -> String {
         Some(_) if v.loading => loading(),
         Some(r) if r.tracks.is_empty() => empty_html(&format!("nothing found for \"{}\"", esc(&v.q))),
         Some(r) => match v.tab.as_str() {
-            "songs" => tracks_html(s, &r.tracks, &RowOpts::default()),
+            "songs" => tracks_html(s, &r.tracks, &base_opts(s)),
             "artists" => format!(r#"<div class="cards">{}</div>"#, r.artists.iter().map(card_html2).collect::<String>()),
             "albums" => format!(r#"<div class="cards">{}</div>"#, r.albums.iter().map(card_html2).collect::<String>()),
             _ => {
@@ -637,7 +645,7 @@ fn search_html(s: &State, v: &View) -> String {
       {}
       {}"#,
                     top.unwrap_or_default(),
-                    tracks_html(s, first4, &RowOpts { album: false, head: false, ..Default::default() }),
+                    tracks_html(s, first4, &RowOpts { album: false, head: false, ..base_opts(s) }),
                     if r.artists.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Artists"), r.artists.iter().take(6).map(card_html2).collect::<String>()) },
                     if r.albums.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Albums"), r.albums.iter().take(6).map(card_html2).collect::<String>()) },
                 )
@@ -664,7 +672,7 @@ fn recent_html(s: &State, v: &View) -> String {
     {}"#,
         icon("pie"),
         list_more("your history", "head-more"),
-        if tracks.is_empty() { String::new() } else { format!("{}{}", section_head("Songs you played here"), tracks_html(s, tracks, &RowOpts::default())) }
+        if tracks.is_empty() { String::new() } else { format!("{}{}", section_head("Songs you played here"), tracks_html(s, tracks, &base_opts(s))) }
     )
 }
 
@@ -677,18 +685,21 @@ pub fn queue_html(s: &State) -> (String, Vec<TrackItem>) {
         .filter(|u| !s.queue_uris.contains(u))
         .filter_map(|u| s.cache.get(u).cloned())
         .collect();
+    // (the same columns in the three lists of this page)
+    let opts = base_opts(s);
     let now = s.now.as_ref().map(|t| {
         let album = match &t.album_uri {
             Some(u) => format!(r#"<span class="alink" data-album="{}">{}</span>"#, esc(u), esc(&t.album)),
             None => esc(&t.album),
         };
+        let album = if opts.album { format!(r#"<div class="talbum">{album}</div>"#) } else { String::new() };
         format!(
             r#"{}<div class="tracks now-row" style="--cols: {}"><div class="trow playing"><div class="tnum"><span class="n">♪</span></div>
         <div class="tmain"><img src="{}" alt=""><div class="ttext"><div class="tname">{}</div><div class="tartist">{}{}</div></div></div>
-        <div class="talbum">{album}</div>
+        {album}
         <div></div><div class="tdur">{}</div><div></div></div></div>"#,
             section_head("Now playing"),
-            grid_cols(&RowOpts::default()),
+            grid_cols(&opts),
             thumb(&t.image, small_thumbs()),
             esc(&t.name),
             explicit_flag(t),
@@ -719,7 +730,7 @@ pub fn queue_html(s: &State) -> (String, Vec<TrackItem>) {
                 r#"<div class="queue-head">{}<button class="chip icon-chip" id="queue-clear">{}Clear queue</button></div>{}"#,
                 section_head("Next in queue"),
                 icon("clear-queue"),
-                tracks_html(s, &queued, &RowOpts { head: false, ..Default::default() })
+                tracks_html(s, &queued, &RowOpts { head: false, ..base_opts(s) })
             )
         },
         rest = if rest.is_empty() {
@@ -729,7 +740,7 @@ pub fn queue_html(s: &State) -> (String, Vec<TrackItem>) {
             format!(
                 "{}{}",
                 section_head(&format!("Next from: {from}")),
-                tracks_html(s, &rest, &RowOpts { head: false, offset: queued.len(), ..Default::default() })
+                tracks_html(s, &rest, &RowOpts { head: false, offset: queued.len(), ..base_opts(s) })
             )
         },
         empty = if now.is_none() && queued.is_empty() && rest.is_empty() { empty_html("play something and it shows up here~") } else { String::new() },
@@ -802,7 +813,7 @@ fn artist_html(s: &State, v: &View) -> String {
         ficon = icon(if following { "following" } else { "follow" }),
         flabel = if following { "Following" } else { "Follow" },
         more = list_more(&v.title, ""),
-        popular = if v.top.is_empty() { String::new() } else { format!("{}{}", section_head("Popular"), tracks_html(s, &v.top, &RowOpts::default())) },
+        popular = if v.top.is_empty() { String::new() } else { format!("{}{}", section_head("Popular"), tracks_html(s, &v.top, &base_opts(s))) },
         albums = if v.albums.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Albums"), cards(&v.albums)) },
         singles = if v.singles.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Singles and EPs"), cards(&v.singles)) },
     )

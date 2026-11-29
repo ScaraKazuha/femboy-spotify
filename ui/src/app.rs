@@ -1527,8 +1527,8 @@ pub async fn ask_name(title: &str, value: &str, ok: &str, confirm_only: bool, te
     toggle(&inp, "hidden", confirm_only);
     inp.set_value(value);
     set_text(&el("ask-ok"), ok);
-    // deleting gets the red button
-    toggle(&el("ask-ok"), "danger", confirm_only && ok == "delete");
+    // deleting gets the red button (and so does "reset everything")
+    toggle(&el("ask-ok"), "danger", confirm_only && matches!(ok, "delete" | "reset"));
     remove_class(&boxed, "hidden");
     if confirm_only {
         // nothing to type in: the keys go to "cancel", the harmless one

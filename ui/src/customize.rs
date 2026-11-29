@@ -1,5 +1,7 @@
 //! The Customize page ("Marketplace ♡" in the pink looks): looks and the banner,
-//! the extensions' switches, and tabs that later parts of the app fill in.
+//! the extensions' switches, the snippets and custom CSS (their tab is drawn by
+//! snippets.rs), backup and reset (backup.rs), and tabs that later parts of the app
+//! fill in.
 //!
 //! Its controls carry `data-cz="action:arg"`. One click listener on the whole
 //! document (events.rs) hands them to `click` here, so such a control works wherever
@@ -12,9 +14,11 @@ use wasm_bindgen::JsCast;
 use web_sys::Element;
 
 use crate::app;
+use crate::backup;
 use crate::color;
 use crate::ext;
 use crate::icons::{icon, plain};
+use crate::snippets;
 use crate::state::{State, View, st};
 use crate::theme::{self, Palette, Seeds};
 use crate::util::*;
@@ -83,7 +87,8 @@ pub fn left() {
 
 // ---------- parts ----------
 
-/// One setting with a switch: the whole row is the button.
+/// One setting with a switch: the whole row is the button. (`icon_name` may be
+/// empty: the snippets are a long list of rows without pictures.)
 pub fn switch_row(cz: &str, on: bool, icon_name: &str, name: &str, desc: &str) -> String {
     format!(
         r#"<button class="cz-row" role="switch" aria-checked="{on}" data-cz="{}">
@@ -91,7 +96,7 @@ pub fn switch_row(cz: &str, on: bool, icon_name: &str, name: &str, desc: &str) -
       <span class="switch"><i></i></span>
     </button>"#,
         esc(cz),
-        icon(icon_name),
+        if icon_name.is_empty() { String::new() } else { icon(icon_name) },
         esc(name),
         esc(desc),
     )
@@ -99,7 +104,7 @@ pub fn switch_row(cz: &str, on: bool, icon_name: &str, name: &str, desc: &str) -
 
 /// A page is drawn again after a switch is used. The new switch starts from where
 /// the old one stood, so the knob still glides; the keyboard stays on it.
-fn glide(cz: &str, on: bool) {
+pub fn glide(cz: &str, on: bool) {
     let Some(row) = query(&main_el(), &format!(r#"[data-cz="{cz}"]"#)) else { return };
     let h: &web_sys::HtmlElement = row.unchecked_ref();
     let _ = row.set_attribute("aria-checked", if on { "false" } else { "true" });
@@ -330,6 +335,8 @@ pub fn html(s: &State, v: &View) -> String {
     let body = match v.tab.as_str() {
         "themes" => themes_html(s),
         "extensions" => extensions_html(s),
+        "snippets" => snippets::tab_html(s),
+        "backup" => backup::tab_html(s),
         _ => empty_html("coming soon~"),
     };
     format!(
@@ -384,6 +391,8 @@ pub fn click(action: &str, arg: &str, el: &Element) {
             ext::set(arg, on);
             glide(&format!("ext:{arg}"), on);
         }
+        ("snip" | "usnip" | "usnip-on" | "usnip-edit" | "usnip-del" | "usercss", _) => snippets::click(action, arg),
+        ("backup", _) => backup::click(arg),
         ("banner", "save") => app::save_banner(),
         ("banner", "reset") => app::reset_banner(),
         ("safe", _) => toggle_safe_mode(),
@@ -408,7 +417,7 @@ pub fn changed(el: &Element) {
         let field: web_sys::HtmlInputElement = el.clone().unchecked_into();
         let Some(file) = field.files().and_then(|f| f.get(0)) else { return };
         spawn(async move {
-            let text = read_text(file).await;
+            let text = read_text(file, MAX_INI_BYTES).await;
             // (emptied, so picking the same file again after mending it is a change too)
             field.set_value("");
             match text {
@@ -416,6 +425,9 @@ pub fn changed(el: &Element) {
                 None => toast("couldn't read that file (｡•́︿•̀｡)"),
             }
         });
+    }
+    if el.id() == "cz-backup-file" {
+        backup::file_picked(el);
     }
 }
 
@@ -437,13 +449,15 @@ pub fn input(el: &Element) {
         // repainted once it has rested for 200 ms
         let t = Timeout::new(200, paint_draft);
         PREVIEW_TIMER.with(|p| *p.borrow_mut() = Some(t));
+    } else if matches!(id.as_str(), "cz-user-css" | "cz-usnip-name" | "cz-usnip-css") {
+        snippets::typed(el);
     }
 }
 
 // ---------- the palette editor ----------
 
 /// Draws the page again if it is still the Customize page.
-fn redraw() {
+pub fn redraw() {
     if st(|s| s.view.name == "customize") {
         app::render();
     }
@@ -494,9 +508,9 @@ fn save_palette() {
 /// A color.ini is a few hundred bytes; a text over 256 KB is something else.
 const MAX_INI_BYTES: usize = 256 * 1024;
 
-/// The text of a picked file (not one over `MAX_INI_BYTES`).
-async fn read_text(file: web_sys::File) -> Option<String> {
-    if file.size() > MAX_INI_BYTES as f64 {
+/// The text of a picked file (not one over `max` bytes).
+pub async fn read_text(file: web_sys::File, max: usize) -> Option<String> {
+    if file.size() > max as f64 {
         return None;
     }
     // (the same way app::downscale reads the banner picture)

@@ -1898,6 +1898,44 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 .cz-row[aria-checked="true"] .switch { background: var(--pink-2); }
 .cz-row[aria-checked="true"] .switch i { transform: translateX(20px); }
 
+/* snippets: a long list of switches, two beside each other while there is room */
+.cz-list.cz-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 1250px) {
+  .cz-list.cz-two { grid-template-columns: minmax(0, 1fr); }
+}
+/* one of the user's own snippets: its switch, then edit and delete */
+.cz-usnip { display: flex; align-items: center; gap: 6px; }
+.cz-usnip .cz-row { flex: 1; min-width: 0; }
+.cz-usnip .cz-desc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; }
+.cz-usnip .icon-btn { flex: 0 0 40px; }
+/* the forms of the Snippets and Backup tabs: fields, a row of buttons, small print */
+.cz-form { max-width: 900px; padding: 0 36px 8px; }
+.cz-list + .cz-form, .cz-hint + .cz-form { margin-top: 16px; }
+.cz-form .cz-hint { margin: 0 0 10px; }
+.cz-form .custom-actions { margin-bottom: 14px; flex-wrap: wrap; }
+.cz-form .pink-btn { white-space: nowrap; }
+.field textarea.cz-css { min-height: 280px; }
+/* what the sanitizer did with the custom CSS, left of "save" */
+.cz-note-line { flex: 1; min-width: 200px; color: var(--plum-soft); font-size: 14px; }
+/* the names custom CSS may use: little tags that can be selected and copied */
+.cz-codes { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.cz-codes code {
+  padding: 2px 8px;
+  border-radius: 8px;
+  border: 2px solid var(--line);
+  background: color-mix(in srgb, var(--surface-hi) 60%, transparent);
+  font: 13px/1.5 Consolas, "Cascadia Mono", monospace;
+  user-select: text;
+  -webkit-user-select: text;
+}
+/* a tick box with its words */
+.cz-check { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-weight: 500; cursor: pointer; }
+.cz-check input { flex: 0 0 18px; width: 18px; height: 18px; margin: 0; accent-color: var(--pink-2); cursor: pointer; }
+
+/* Lite mode (a switch under Labs): nothing small moves, and what would is not
+   drawn at all (src/motion.rs stops working on it with the same switch) */
+html.lite .ears, html.lite .hero-deco { display: none; }
+
 [data-look="spotify"] .cz-card, [data-look="spotify"] .cz-row { background: #1f1f1f; border: 0; border-radius: 8px; }
 [data-look="spotify"] .cz-card:hover, [data-look="spotify"] .cz-row:hover { background: #2a2a2a; transform: none; }
 [data-look="spotify"] .cz-card.on { box-shadow: inset 0 0 0 2px #1ed760; }
@@ -1908,6 +1946,8 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 [data-look="spotify"] .switch { border-radius: 4px; background: #535353; }
 [data-look="spotify"] .switch i { border-radius: 4px; }
 [data-look="spotify"] .cz-row[aria-checked="true"] .switch { background: #1ed760; }
+[data-look="spotify"] .cz-codes code { border: 0; border-radius: 4px; background: #1f1f1f; color: #b3b3b3; }
+[data-look="spotify"] .cz-check input { accent-color: #1ed760; }
 
 @media (prefers-reduced-motion: reduce) {
   .switch, .switch i { transition: none; }

@@ -125,11 +125,15 @@ pub fn builtins() -> Vec<Palette> {
         .collect()
 }
 
+/// An id this app would have given to a palette of the user's (see `add_palettes`).
+pub fn own_id(id: &str) -> bool {
+    id.starts_with("my-") && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 /// The user's own palettes. One that was damaged in the store (a colour that is not
 /// a colour, an id this app would not have made) is left out.
 pub fn user_palettes() -> Vec<Palette> {
-    let ok_id = |id: &str| id.starts_with("my-") && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
-    store_get::<Vec<Palette>>("palettes", Vec::new()).into_iter().filter(|p| ok_id(&p.id) && p.colours().is_some()).collect()
+    store_get::<Vec<Palette>>("palettes", Vec::new()).into_iter().filter(|p| own_id(&p.id) && p.colours().is_some()).collect()
 }
 
 pub fn find(id: &str) -> Option<Palette> {

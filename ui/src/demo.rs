@@ -314,6 +314,9 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
             kv_append(&s("name"), &s("line"))?;
             Value::Null
         }
+        // (no file is written here: the app answers with where it put the backup)
+        "export_config" => json!("C:\\Users\\cutie\\Documents\\femboy-spotify-backup-demo.json"),
+        "reveal_log" => Value::Null,
         "add_to_queue" => {
             let ok = with_remote(|r| {
                 if r.active.is_some() {

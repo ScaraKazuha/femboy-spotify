@@ -45,6 +45,15 @@ pub const EXTS: &[Ext] = &[
         labs: true,
         network: false,
     },
+    Ext {
+        id: "lite",
+        name: "Lite mode",
+        desc: "for a slower computer: the cat ears and the banner's sparkles are hidden and no longer moved",
+        icon: "labs",
+        default_on: false,
+        labs: true,
+        network: false,
+    },
 ];
 
 /// Where an extension with `network` sends data (shown as "sends data to ...").
@@ -164,6 +173,12 @@ pub fn toggled(id: &str, on: bool) {
             // off (or nothing plays): back to the palette's own accent
             None => crate::theme::set_cover(None),
         }
+    }
+    // told at once: the motion code keeps its own copy of this switch (asking the
+    // state on every frame, or only when the window comes back, would be too
+    // often or too late)
+    if id == "lite" {
+        crate::motion::set_lite(on);
     }
 }
 

@@ -514,7 +514,23 @@ pub fn open_create_menu(btn: Element) {
     );
 }
 
-/// the "•••" in the top bar: version, start with Windows, updates
+/// What to paste when asking for help: the version and what is switched on. Nothing
+/// about the account or what was played.
+fn debug_info(version: &str) -> String {
+    let mut exts: Vec<String> = st(|s| s.ext.iter().cloned().collect());
+    exts.sort();
+    let palette = crate::theme::active();
+    format!(
+        "femboy spotify v{version}\ntheme: {}\npalette: {}\nextensions: {}\nsnippets: {}\nsafe mode: {}\n",
+        crate::theme::choice(),
+        if palette.is_empty() { "(the Spotify look's own)" } else { &palette },
+        if exts.is_empty() { "none".to_string() } else { exts.join(", ") },
+        crate::snippets::summary(),
+        if st(|s| s.safe_mode) { "on" } else { "off" },
+    )
+}
+
+/// the "•••" in the top bar: version, start with Windows, updates, the log file
 pub fn open_app_menu(btn: Element) {
     spawn(async move {
         let v = bridge::app_version().await;
@@ -539,11 +555,26 @@ pub fn open_app_menu(btn: Element) {
                 item("bell", "Check for updates", || {
                     spawn(async {
                         app::check_for_update().await;
-                        if st(|s| s.update.is_none()) {
+                        // an update that waits is offered right here (the bell that
+                        // otherwise leads to it may be hidden by a snippet)
+                        if st(|s| s.update.is_some()) {
+                            app::show_update();
+                        } else {
                             toast("you have the newest version ♡");
                         }
                     })
                 }),
+                Item::Sep,
+                item("browse", "Open log file", || {
+                    spawn(async {
+                        match bridge::invoke_unit("reveal_log", serde_json::json!({})).await {
+                            Ok(()) if bridge::is_demo() => toast("the demo keeps no log file~"),
+                            Ok(()) => {}
+                            Err(e) => toast(format!("couldn't open the log file: {e}")),
+                        }
+                    })
+                }),
+                item("info", "Copy debug info", move || copy(debug_info(&v), "debug info")),
             ],
             At::Point(r.left(), r.bottom() + 6.0),
             None,
