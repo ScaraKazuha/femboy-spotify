@@ -37,20 +37,28 @@ fn mouse(e: &Event) -> (f64, f64) {
 
 // ---------- drag bars (seek / volume) ----------
 
+/// Where along a bar the pointer of a mouse event is: 0 at its left end, 1 at its right.
+fn bar_ratio(bar: &Element, e: &Event) -> f64 {
+    let r = bar.get_bounding_client_rect();
+    let x = f64::from(e.unchecked_ref::<MouseEvent>().client_x());
+    ((x - r.left()) / r.width()).clamp(0.0, 1.0)
+}
+
 fn bind_bar(id: &str, on_move: impl Fn(f64) + 'static, on_done: impl Fn(f64) + 'static) {
     let bar = el(id);
     let on_move = std::rc::Rc::new(on_move);
     let on_done = std::rc::Rc::new(on_done);
-    let ratio = |bar: &Element, e: &Event| {
-        let r = bar.get_bounding_client_rect();
-        let x = f64::from(e.unchecked_ref::<MouseEvent>().client_x());
-        ((x - r.left()) / r.width()).clamp(0.0, 1.0)
-    };
+    let ratio = bar_ratio;
     let dragging = std::rc::Rc::new(std::cell::Cell::new(false));
     {
         let (bar2, m, d) = (bar.clone(), on_move.clone(), dragging.clone());
         on(&bar, "pointerdown", move |e| {
             let p: &PointerEvent = e.unchecked_ref();
+            // only the main button drags: a right click (the seek bar's menu) or the
+            // wheel's button must not start a drag that seeks when it is let go
+            if p.button() != 0 {
+                return;
+            }
             let _ = bar2.set_pointer_capture(p.pointer_id());
             add_class(&bar2, "drag");
             d.set(true);
@@ -729,6 +737,38 @@ pub fn set_wheel(on: bool) {
     }
 }
 
+// ---------- the seek bar's right-click menu (extension "loop") ----------
+
+thread_local! {
+    /// the listener, kept while the extension is on so it can be taken off again
+    static LOOP_MENU: RefCell<Option<Listener>> = const { RefCell::new(None) };
+}
+
+/// A right click on the seek bar: the A-B loop's menu, for the place in the song
+/// the pointer is on (worked out the way a drag of the bar does).
+fn loop_menu(e: Event) {
+    e.prevent_default();
+    let Some(dur) = st(|s| s.now.as_ref().map(|_| s.duration())).filter(|d| *d > 0.0) else { return };
+    let (x, y) = mouse(&e);
+    crate::ext::loop_menu(x, y, bar_ratio(&el("seek-bar"), &e) * dur);
+}
+
+/// Puts the right-click menu on the seek bar, or takes it off again (the extension
+/// "loop" was switched; also called at start).
+pub fn set_loop(on: bool) {
+    LOOP_MENU.with(|l| {
+        let mut l = l.borrow_mut();
+        if on && l.is_none() {
+            let c = Listener::new(loop_menu);
+            let _ = el("seek-bar").add_event_listener_with_callback("contextmenu", c.as_ref().unchecked_ref());
+            *l = Some(c);
+        } else if !on {
+            let Some(c) = l.take() else { return };
+            let _ = el("seek-bar").remove_event_listener_with_callback("contextmenu", c.as_ref().unchecked_ref());
+        }
+    });
+}
+
 fn bind_keys() {
     on(&document(), "keydown", on_key);
     on(&document(), "mouseup", |e| match e.unchecked_ref::<MouseEvent>().button() {
@@ -760,6 +800,7 @@ pub fn setup() {
     bind_customize();
     bind_keys();
     bind_app_events();
-    // an extension that is on from the start
+    // extensions that are on from the start
     set_wheel(crate::ext::on("wheel-volume"));
+    set_loop(crate::ext::on("loop"));
 }

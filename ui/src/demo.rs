@@ -316,6 +316,17 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
         }
         // (no file is written here: the app answers with where it put the backup)
         "export_config" => json!("C:\\Users\\cutie\\Documents\\femboy-spotify-backup-demo.json"),
+        // (nor here: the folder the now-playing files would be in)
+        "now_playing_write" => json!("C:\\Users\\cutie\\Documents\\Femboy Spotify"),
+        // the name and picture of an artist: the demo knows the ones its songs have
+        "card_info" => {
+            let uri = s("uri");
+            let artist = track_list().into_iter().flat_map(|t| t["artist_list"].as_array().cloned().unwrap_or_default()).find(|a| a["uri"] == uri.as_str());
+            match artist {
+                Some(a) => json!({ "uri": uri, "kind": "artist", "name": a["name"], "sub": "artist", "image": cover(5, "") }),
+                None => Value::Null,
+            }
+        }
         "reveal_log" => Value::Null,
         "add_to_queue" => {
             let ok = with_remote(|r| {

@@ -22,14 +22,17 @@ pub struct Page {
     pub ext: Option<&'static str>,
 }
 
-/// Every page. Empty for now: the parts of the app that have a page add it here.
+/// Every page. The parts of the app that have a page add it here.
 ///
 /// Room in the sidebar: the window is always laid out about 880 px high (the app
 /// zooms the page to fit), and the six buttons it has leave about 236 px for the
 /// playlist thumbnails. So AT MOST ONE page may have `default_shown: true`; every
 /// other page is reached from its card on the Library page, and gets a sidebar
 /// button only when the user switches it on on the Layout tab.
-pub const PAGES: &[Page] = &[];
+pub const PAGES: &[Page] = &[
+    Page { id: "trash", title: "Trash bin", icon: "trash", default_shown: false, ext: Some("trash-bin") },
+    Page { id: "bookmarks", title: "Bookmarks", icon: "bookmarks", default_shown: false, ext: Some("bookmarks") },
+];
 
 pub fn find(id: &str) -> Option<&'static Page> {
     PAGES.iter().find(|p| p.id == id)
@@ -45,16 +48,16 @@ pub fn offered(s: &State) -> Vec<&'static Page> {
     PAGES.iter().filter(|p| is_offered(s, p)).collect()
 }
 
-/// Opens the page `id` (nothing happens for a page that is not offered).
+/// Opens the page `id` (nothing happens for a page that is not offered, or that is
+/// the one on screen).
 pub fn open(id: &str) {
-    let view = st(|s| find(id).filter(|p| is_offered(s, p)).map(|p| s.new_view(p.id)));
+    let view = st(|s| find(id).filter(|p| is_offered(s, p) && s.view.name != p.id).map(|p| s.new_view(p.id)));
     if let Some(view) = view {
         app::go(view, true);
     }
 }
 
 /// The HTML of the page `v`, or `None` when `v` is not one of `PAGES`.
-#[allow(clippy::match_single_binding)] // (until the first page adds its arm)
 pub fn html(s: &State, v: &View) -> Option<String> {
     let page = find(&v.name)?;
     if !is_offered(s, page) {
@@ -63,6 +66,8 @@ pub fn html(s: &State, v: &View) -> Option<String> {
     }
     // each page's own part of the app adds its arm here
     match page.id {
+        "trash" => Some(crate::trash::html(s)),
+        "bookmarks" => Some(crate::bookmarks::html(s)),
         _ => None,
     }
 }

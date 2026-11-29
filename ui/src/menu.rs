@@ -32,6 +32,8 @@ pub struct Entry {
     /// a drawn picture from art/icons (instead of a line icon)
     pub art: String,
     pub label: String,
+    /// what the pink tooltip says when the pointer rests on the entry
+    pub tip: String,
     pub on: bool,
     pub disabled: bool,
     pub run: Option<Run>,
@@ -57,6 +59,17 @@ pub fn with_on(it: Item, on: bool) -> Item {
     match it {
         Item::Entry(mut e) => {
             e.on = on;
+            Item::Entry(e)
+        }
+        s => s,
+    }
+}
+
+/// the same entry, with a tooltip
+pub fn with_tip(it: Item, tip: &str) -> Item {
+    match it {
+        Item::Entry(mut e) => {
+            e.tip = tip.into();
             Item::Entry(e)
         }
         s => s,
@@ -141,11 +154,12 @@ fn menu_html(items: &[Item]) -> String {
                     String::new()
                 };
                 format!(
-                    r#"<button class="menu-item {} {}" data-mi="{i}" {}>
+                    r#"<button class="menu-item {} {}" data-mi="{i}" {}{}>
       {pic}<span class="mi-label">{}</span>{}{}</button>"#,
                     if e.sub.is_some() { "has-sub" } else { "" },
                     if e.on { "on" } else { "" },
                     if e.disabled { "disabled" } else { "" },
+                    if e.tip.is_empty() { String::new() } else { format!(r#" data-tip="{}""#, esc(&e.tip)) },
                     esc(&e.label),
                     // the chosen one of a set (the theme, the sort order) is ticked
                     if e.on { icon_cls("check", "mi-check") } else { String::new() },
@@ -426,19 +440,28 @@ fn open_link(uri: &str) -> String {
 }
 
 fn sleep_items() -> Vec<Item> {
+    // "end of song" and "turn off" have a picture where there is one to show (a
+    // drawing that was dropped in, or the Spotify look's line icon): a name that
+    // draws nothing would only keep an empty column free in the menu
+    let pic = |name: &'static str| if crate::icons::plain() || crate::icons::has_art(name) { name } else { "" };
     let mut items: Vec<Item> = [5u32, 10, 15, 30, 45, 60]
         .into_iter()
         .map(|m| item("", if m == 60 { "1 hour".to_string() } else { format!("{m} minutes") }, move || app::set_sleep(Some(m))))
         .collect();
-    items.push(item("", "End of song", || app::set_sleep(None)));
+    items.push(item(pic("end-of-song"), "End of song", || app::set_sleep(None)));
     if app::sleep_active() {
         items.push(Item::Sep);
-        items.push(item("", "Turn off timer", || {
+        items.push(item(pic("timer-off"), "Turn off timer", || {
             app::clear_sleep();
             toast("sleep timer off");
         }));
     }
     items
+}
+
+/// The sleep timer's menu by itself: a click on the time it has left, in the player bar.
+pub fn open_sleep_menu(btn: Element) {
+    show(sleep_items(), At::Under(btn), None);
 }
 
 /// A song's menu. `index` is its row on screen (-1 for the now-playing song).

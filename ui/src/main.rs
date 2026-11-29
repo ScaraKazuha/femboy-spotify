@@ -4,6 +4,7 @@
 
 mod app;
 mod backup;
+mod bookmarks;
 mod bridge;
 mod color;
 mod css_safe;
@@ -24,6 +25,7 @@ mod spot_icons;
 mod state;
 mod theme;
 mod tips;
+mod trash;
 mod types;
 mod util;
 mod views;
@@ -63,6 +65,8 @@ fn main() {
     app::apply_banner();
     app::render();
     app::render_now();
+    // what the extensions that are on keep: the bin, the bookmarks, the shy mark
+    ext::start();
     // the custom CSS is a file in the app's store: read once the page is drawn
     spawn(snippets::load_user_css());
     // a backup was restored (or everything reset) just before this start: say so

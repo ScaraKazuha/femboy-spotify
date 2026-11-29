@@ -258,6 +258,13 @@ async fn recent_spotify(state: State<'_, AppState>) -> CmdResult<Vec<Card>> {
     state.core().await?.api.recent().await.map_err(err)
 }
 
+/// The name and picture of one artist, album or playlist (`None`: Spotify does not
+/// know it). The Trash page asks for artists that were imported as a bare uri.
+#[tauri::command]
+async fn card_info(state: State<'_, AppState>, uri: String) -> CmdResult<Option<Card>> {
+    Ok(state.core().await?.api.card(&uri).await)
+}
+
 #[tauri::command]
 async fn search_all(state: State<'_, AppState>, q: String) -> CmdResult<SearchResults> {
     state.core().await?.api.search_all(&q).await.map_err(err)
@@ -1056,6 +1063,41 @@ fn export_config(json: String) -> CmdResult<String> {
     Ok(path.display().to_string())
 }
 
+// ---------- the now-playing file (for OBS and other tools that read a text file) ----------
+
+const NOW_PLAYING_DIR: &str = "Femboy Spotify";
+/// "Artist - Title" is one line of text, and the facts next to it a small JSON object
+const NOW_PLAYING_MAX_TEXT: usize = 1024;
+const NOW_PLAYING_MAX_JSON: usize = 8 * 1024;
+
+/// Is this what the page may write as the now-playing files: one short line, and a
+/// small JSON object?
+fn now_playing_ok(text: &str, json: &str) -> CmdResult<()> {
+    if text.len() > NOW_PLAYING_MAX_TEXT || text.contains(['\n', '\r']) {
+        return Err("that is not a line for the now-playing file".into());
+    }
+    let object = serde_json::from_str::<serde_json::Value>(json).is_ok_and(|v| v.is_object());
+    if json.len() > NOW_PLAYING_MAX_JSON || !object {
+        return Err("that is not what the now-playing file holds".into());
+    }
+    Ok(())
+}
+
+/// Writes what plays into Documents/Femboy Spotify: now-playing.txt ("Artist - Title")
+/// and now-playing.json (title, artist, album, cover, duration_ms, playing), and gives
+/// back the folder. The names are made here: the page only hands over the two texts.
+/// Each file is swapped in whole, so a program that reads it never sees half a line.
+#[tauri::command(async)]
+fn now_playing_write(text: String, json: String) -> CmdResult<String> {
+    now_playing_ok(&text, &json)?;
+    let dir = dirs::document_dir().unwrap_or_else(auth::data_dir).join(NOW_PLAYING_DIR);
+    // (one at a time: two songs in quick succession share the temp file's name)
+    let _lock = KV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    kv_write(&dir.join("now-playing.txt"), &text).map_err(err)?;
+    kv_write(&dir.join("now-playing.json"), &json).map_err(err)?;
+    Ok(dir.display().to_string())
+}
+
 /// Shows the log file in Explorer, selected (to attach it to a bug report). Async:
 /// starting Explorer takes a moment, and the window's own thread must not wait.
 #[tauri::command(async)]
@@ -1196,6 +1238,7 @@ fn main() {
             playlist_remove,
             add_to_queue,
             recent_spotify,
+            card_info,
             search_all,
             collection_set,
             set_followed,
@@ -1224,6 +1267,7 @@ fn main() {
             kv_set,
             kv_append,
             export_config,
+            now_playing_write,
             reveal_log,
         ])
         .run(tauri::generate_context!())
@@ -1281,6 +1325,17 @@ mod tests {
         assert_eq!(date_of_day(20_453), (2025, 12, 31));
         let (y, m, d) = today();
         assert!(y >= 2025 && (1..=12).contains(&m) && (1..=31).contains(&d));
+    }
+
+    #[test]
+    fn the_now_playing_file_takes_a_line_and_an_object() {
+        assert!(now_playing_ok("pastel kid - strawberry milk", r#"{"title":"strawberry milk","playing":true}"#).is_ok());
+        assert!(now_playing_ok("", "{}").is_ok());
+        assert!(now_playing_ok("two\nlines", "{}").is_err());
+        assert!(now_playing_ok(&"x".repeat(NOW_PLAYING_MAX_TEXT + 1), "{}").is_err());
+        assert!(now_playing_ok("a - b", "[1]").is_err());
+        assert!(now_playing_ok("a - b", "not json").is_err());
+        assert!(now_playing_ok("a - b", &format!(r#"{{"title":"{}"}}"#, "x".repeat(NOW_PLAYING_MAX_JSON))).is_err());
     }
 
     #[test]

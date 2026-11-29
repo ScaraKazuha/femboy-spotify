@@ -8,11 +8,15 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 
+use serde_json::json;
+
 use crate::app;
+use crate::bridge::invoke;
+use crate::icons;
 use crate::menu;
 use crate::state::{State, View, st};
 use crate::types::Track;
-use crate::util::{store_get, store_set, toast};
+use crate::util::{el, fmt, now_ms, query_all, spawn, store_get, store_set, toast, toggle};
 
 pub struct Ext {
     pub id: &'static str,
@@ -37,11 +41,74 @@ pub const EXTS: &[Ext] = &[
         network: false,
     },
     Ext {
+        id: "skip-episodes",
+        name: "Skip podcast episodes",
+        desc: "a podcast episode that comes up is skipped as soon as it starts",
+        icon: "next",
+        default_on: false,
+        labs: false,
+        network: false,
+    },
+    Ext {
+        id: "trash-bin",
+        name: "Trash bin",
+        desc: "\"Throw in the bin\" in a song's menu: that song, or every song of an artist, is skipped whenever it comes up. The Trash bin page lists them",
+        icon: "trash",
+        default_on: true,
+        labs: false,
+        network: false,
+    },
+    Ext {
+        id: "shuffle-plus",
+        name: "Shuffle+",
+        desc: "\"Shuffle+\" in a page's ••• menu plays its songs in a truly random order (up to 500 of them, as a queue of their own)",
+        icon: "shuffle-true",
+        default_on: true,
+        labs: false,
+        network: false,
+    },
+    Ext {
+        id: "loop",
+        name: "A-B loop",
+        desc: "right click the seek bar (or press [ and ]) to mark a stretch of the song that plays over and over",
+        icon: "loop-ab",
+        default_on: true,
+        labs: false,
+        network: false,
+    },
+    Ext {
+        id: "bookmarks",
+        name: "Bookmarks",
+        desc: "keep pages, songs and moments of a song to come back to: \"Bookmark\" is in their menus, the Bookmarks page lists them",
+        icon: "bookmarks",
+        default_on: true,
+        labs: false,
+        network: false,
+    },
+    Ext {
         id: "wheel-volume",
         name: "Volume number and mouse wheel",
         desc: "the volume as a number next to its bar (double click to type one); the wheel turns the volume and winds the song on their bars",
         icon: "volume",
         default_on: true,
+        labs: false,
+        network: false,
+    },
+    Ext {
+        id: "shy-mode",
+        name: "Shy mode: do not remember what I play",
+        desc: "songs are not added to the history this app keeps on this computer. Spotify itself still sees what you play",
+        icon: "shy",
+        default_on: false,
+        labs: false,
+        network: false,
+    },
+    Ext {
+        id: "now-playing-file",
+        name: "Now-playing file for OBS",
+        desc: "what plays is written into now-playing.txt (\"Artist - Title\") and now-playing.json in Documents\\Femboy Spotify, for a stream overlay to read",
+        icon: "export",
+        default_on: false,
         labs: false,
         network: false,
     },
@@ -123,16 +190,34 @@ fn is_song(t: &Track) -> bool {
     t.uri.starts_with("spotify:track:")
 }
 
+/// At start, once the page is drawn: what the extensions that are on keep is read
+/// or set up. (The listeners of the ones that have some are bound in events::setup.)
+pub fn start() {
+    let (bin, bookmarks, shy) = st(|s| (is_on(s, "trash-bin"), is_on(s, "bookmarks"), is_on(s, "shy-mode")));
+    if bin {
+        crate::trash::load();
+    }
+    if bookmarks {
+        crate::bookmarks::load();
+    }
+    if shy {
+        shy_mark(true);
+    }
+}
+
 /// The song on screen changed. Display-only work (colours, files, a new play-log
 /// entry). The app shows a clicked song BEFORE it sends the play command, so a skip
 /// sent from here would skip the old song and let the unwanted one play: never skip here.
 pub fn track_changed(t: &Track) {
+    // the marks of an A-B loop go with the song they were set in (whatever comes now)
+    loop_clear();
     if !is_song(t) {
         return;
     }
     if on("cover-colours") {
         follow_cover(t);
     }
+    write_now_playing();
 }
 
 /// The facts of a song started elsewhere arrived (until then it was a placeholder
@@ -146,11 +231,16 @@ pub fn track_ready(t: &Track) {
     if on("cover-colours") {
         follow_cover(t);
     }
+    // (the file said "..." until now)
+    write_now_playing();
     // Spotify said it plays before we knew its flags: decide now
     if st(|s| s.confirmed_uri == t.uri) {
         judge(t);
     }
 }
+
+/// How long a bookmarked moment waits for its song to start (ms).
+const SEEK_WAIT_MS: f64 = 10_000.0;
 
 /// Spotify really plays this song now (started by a click, by the queue or from
 /// another device). Every decision to skip a song is taken here.
@@ -158,12 +248,32 @@ pub fn track_confirmed(t: &Track) {
     if !is_song(t) {
         return;
     }
+    // a bookmarked moment was opened and this is its song starting: on to the moment
+    // (one that waited too long is let go)
+    let moment = st(|s| {
+        let (uri, pos, asked) = s.pending_seek.clone()?;
+        let waited_too_long = now_ms() - asked > SEEK_WAIT_MS;
+        if uri != t.uri && !waited_too_long {
+            return None; // (its own song is still to come)
+        }
+        s.pending_seek = None;
+        (uri == t.uri && !waited_too_long).then_some(pos)
+    });
+    if let Some(pos) = moment {
+        app::seek_to(pos);
+    }
     JUDGED.with(|j| j.borrow_mut().clear());
     judge(t);
 }
 
 /// A podcast episode plays (called on every state Spotify sends while it does).
-pub fn episode_playing(_uri: &str) {}
+/// DJ X talking is not one (that is "spotify:media:") and never comes here.
+pub fn episode_playing(uri: &str) {
+    // (`auto_skip` skips what Spotify confirmed, and each episode once)
+    if st(|s| is_on(s, "skip-episodes") && s.confirmed_uri == uri) {
+        auto_skip("podcast episode");
+    }
+}
 
 /// Four times a second, also while the window is hidden. `pos`: ms into the song.
 pub fn tick(pos: f64, _hidden: bool) {
@@ -171,19 +281,78 @@ pub fn tick(pos: f64, _hidden: bool) {
     if pos >= 10_000.0 && SKIPS.with(|c| c.get()) > 0 {
         SKIPS.with(|c| c.set(0));
     }
+    // the A-B loop: past its end, back to its start. At most once a second: the
+    // place Spotify reports may still be the old one for a moment after the seek
+    let looped = st(|s| if s.playing && !s.seek_drag { s.loop_a.zip(s.loop_b) } else { None });
+    if let Some((a, b)) = looped {
+        if pos >= b && now_ms() - LOOPED_AT.with(|l| l.get()) >= 1000.0 {
+            LOOPED_AT.with(|l| l.set(now_ms()));
+            app::seek_to(a);
+        }
+    }
 }
 
 /// Extra entries for a song's menu. `index`: its row on screen (-1: the playing song).
-pub fn track_menu(_t: &Track, _index: i64, _items: &mut Vec<menu::Item>) {}
+pub fn track_menu(t: &Track, index: i64, items: &mut Vec<menu::Item>) {
+    let (bin, bookmarks) = st(|s| (is_on(s, "trash-bin"), is_on(s, "bookmarks")));
+    let before = items.len();
+    if bin {
+        crate::trash::menu_items(t, items);
+    }
+    if bookmarks {
+        crate::bookmarks::track_items(t, index, items);
+    }
+    // (they stand between two lines, above "Share")
+    if items.len() > before {
+        items.push(menu::Item::Sep);
+    }
+}
 
 /// Extra entries for the "•••" menu of the page `v`. `v` is the light copy of the
 /// page (state::View::light): its facts and `tracks` are there (an artist's top
 /// songs, the search results' songs and the queue rows are in `tracks` too), but
 /// `shown`, `results`, `top`, `albums`, `singles` and `cards` are empty.
-pub fn list_menu(_v: &View, _items: &mut Vec<menu::Item>) {}
+pub fn list_menu(v: &View, items: &mut Vec<menu::Item>) {
+    let (shuffle, bookmarks) = st(|s| (is_on(s, "shuffle-plus"), is_on(s, "bookmarks")));
+    let mut extra = Vec::new();
+    if shuffle && v.tracks.as_ref().is_some_and(|t| !t.is_empty()) {
+        // (the songs are taken from the page when the entry is chosen: the menu keeps no copy)
+        let entry = menu::item("shuffle-true", if icons::plain() { "Shuffle+" } else { "Shuffle+ ✧" }, app::shuffle_plus_page);
+        extra.push(menu::with_tip(entry, "a truly random order, as a queue of its own: Spotify's history will not show this page for it"));
+    }
+    if bookmarks {
+        crate::bookmarks::list_items(v, &mut extra);
+    }
+    if !extra.is_empty() {
+        items.push(menu::Item::Sep);
+        items.extend(extra);
+    }
+}
 
 /// An extension was switched: set up or take down what it keeps.
 pub fn toggled(id: &str, on: bool) {
+    // what the bin and the bookmarks hold is read when they are first needed
+    if id == "trash-bin" && on {
+        crate::trash::load();
+    }
+    if id == "bookmarks" && on {
+        crate::bookmarks::load();
+    }
+    // the seek bar's right-click menu comes and goes; a loop that runs ends
+    if id == "loop" {
+        crate::events::set_loop(on);
+        if !on {
+            loop_clear();
+        }
+    }
+    if id == "shy-mode" {
+        shy_mark(on);
+    }
+    if id == "now-playing-file" {
+        // (switched on: the song that plays is written at once, whatever was written before)
+        NP_SENT.with(|l| l.borrow_mut().clear());
+        write_now_playing();
+    }
     if id == "cover-colours" {
         match st(|s| s.now.clone()).filter(|t| on && is_song(t)) {
             // the song that plays gives its colour at once
@@ -294,8 +463,29 @@ thread_local! {
 /// Should the song that plays be skipped? Asked when Spotify confirms it, and once
 /// more from `track_ready` when its flags came later.
 fn judge(t: &Track) {
-    if t.explicit && on("skip-explicit") {
-        auto_skip("explicit");
+    let why = st(|s| {
+        if t.explicit && is_on(s, "skip-explicit") {
+            Some("explicit")
+        } else if crate::trash::in_use(s) && crate::trash::is_binned(s, t) {
+            Some("in the bin")
+        } else {
+            None
+        }
+    });
+    if let Some(why) = why {
+        auto_skip(why);
+    }
+}
+
+/// The bin changed. A song that plays right now and is in it (it, or its artist,
+/// was just binned) is skipped, as it would have been when it started.
+pub fn judge_playing() {
+    let binned = st(|s| {
+        let playing = s.now.as_ref().filter(|t| s.playing && is_song(t) && s.confirmed_uri == t.uri);
+        playing.is_some_and(|t| crate::trash::in_use(s) && crate::trash::is_binned(s, t))
+    });
+    if binned {
+        auto_skip("in the bin");
     }
 }
 
@@ -317,4 +507,200 @@ pub fn auto_skip(why: &str) {
     }
     app::control("skip_next");
     toast(format!("skipped: {why} ♪"));
+}
+
+// ---------- A-B loop ----------
+
+/// The shortest loop (ms). Spotify takes a moment to seek, and the song's place is
+/// looked at four times a second: anything shorter would not be a loop.
+const LOOP_MIN_MS: f64 = 2000.0;
+const LOOP_OFF: &str = "the A-B loop is switched off: its switch is on the Extensions tab";
+
+thread_local! {
+    /// when the loop last went back to its start
+    static LOOPED_AT: Cell<f64> = const { Cell::new(0.0) };
+}
+
+/// Sets where the loop starts (or, with `end`, where it ends): `pos` ms into the
+/// song that plays. The loop runs once it has both.
+pub fn loop_set(end: bool, pos: f64) {
+    let said = st(|s| {
+        if s.now.is_none() || s.duration() <= 0.0 {
+            return None;
+        }
+        let pos = pos.clamp(0.0, s.duration());
+        if end {
+            if pos < s.loop_a.unwrap_or(0.0) + LOOP_MIN_MS {
+                return Some("a loop ends at least 2 seconds after its start~".to_string());
+            }
+            s.loop_b = Some(pos);
+        } else {
+            s.loop_a = Some(pos);
+            // an end that is now too close, or behind the start, is set again
+            if s.loop_b.is_some_and(|b| b < pos + LOOP_MIN_MS) {
+                s.loop_b = None;
+            }
+        }
+        Some(match (s.loop_a, s.loop_b) {
+            (Some(a), Some(b)) => format!("looping {} to {} ↻", fmt(a), fmt(b)),
+            (Some(a), None) => format!("the loop starts at {}: now mark where it ends", fmt(a)),
+            (_, Some(b)) => format!("the loop ends at {}: now mark where it starts", fmt(b)),
+            (None, None) => String::new(),
+        })
+    });
+    match said {
+        Some(text) => toast(text),
+        None => return toast("nothing is playing yet~"),
+    }
+    draw_loop();
+}
+
+/// Takes the loop away (also when there is none: then nothing is touched).
+pub fn loop_clear() {
+    let had = st(|s| s.loop_a.take().is_some() | s.loop_b.take().is_some());
+    if had {
+        draw_loop();
+    }
+}
+
+/// The keys [ and ]: the loop starts (or ends) where the song is now.
+pub fn loop_here(end: bool) {
+    if !on("loop") {
+        return toast(LOOP_OFF);
+    }
+    let pos = st(|s| s.position());
+    loop_set(end, pos);
+}
+
+/// The key that clears the loop, and "Clear loop" in the seek bar's menu.
+pub fn loop_clear_said() {
+    if !on("loop") {
+        return toast(LOOP_OFF);
+    }
+    loop_clear();
+    toast("loop cleared");
+}
+
+/// The seek bar's right-click menu, at the pointer. `pos`: the place in the song
+/// (ms) the pointer is on.
+pub fn loop_menu(x: f64, y: f64, pos: f64) {
+    let marked = st(|s| s.loop_a.is_some() || s.loop_b.is_some());
+    menu::show(
+        vec![
+            menu::item("loop-a", "Loop starts here", move || loop_set(false, pos)),
+            menu::item("loop-b", "Loop ends here", move || loop_set(true, pos)),
+            if marked { menu::item("", "Clear loop", loop_clear_said) } else { menu::disabled("", "Clear loop") },
+            menu::Item::Sep,
+            menu::disabled("", "loops are accurate to about half a second"),
+        ],
+        menu::At::Point(x, y),
+        None,
+    );
+}
+
+/// Draws the loop on the seek bar: a little flag where it starts and where it ends,
+/// and a tint on the stretch between them. Nothing is in the bar while no mark is set.
+fn draw_loop() {
+    let bar = el("seek-bar");
+    for old in query_all(&bar, ".loop-mark, .loop-span") {
+        old.remove();
+    }
+    let (a, b, dur) = st(|s| (s.loop_a, s.loop_b, s.duration()));
+    if dur <= 0.0 || (a.is_none() && b.is_none()) {
+        return;
+    }
+    let pct = |ms: f64| (ms / dur * 100.0).clamp(0.0, 100.0);
+    let mut html = String::new();
+    if let (Some(a), Some(b)) = (a, b) {
+        html.push_str(&format!(r#"<div class="loop-span" style="left:{:.2}%;width:{:.2}%"></div>"#, pct(a), pct(b) - pct(a)));
+    }
+    for (ms, which) in [(a, "a"), (b, "b")] {
+        let Some(ms) = ms else { continue };
+        // a drawn flag when one is dropped in (art/icons/loop-a.png, loop-b.png)
+        let name = format!("loop-{which}");
+        let pic = if !icons::plain() && icons::has_art(&name) { format!(r#"<img src="art/icons/{name}.png" alt="" draggable="false">"#) } else { String::new() };
+        html.push_str(&format!(r#"<div class="loop-mark {which}{}" style="left:{:.2}%">{pic}</div>"#, if pic.is_empty() { "" } else { " art" }, pct(ms)));
+    }
+    // (under the knob, over the part of the bar that is filled)
+    let _ = el("seek-fill").insert_adjacent_html("afterend", &html);
+}
+
+// ---------- shy mode ----------
+
+/// The little mark on the avatar while what plays is not remembered.
+fn shy_mark(on: bool) {
+    toggle(&el("btn-avatar"), "shy", on);
+}
+
+// ---------- the now-playing file ----------
+
+thread_local! {
+    /// what was last handed over to be written (the JSON says everything the text does)
+    static NP_SENT: RefCell<String> = const { RefCell::new(String::new()) };
+    /// what waits to be written while a write is on its way: (text, json)
+    static NP_NEXT: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+    static NP_WRITING: Cell<bool> = const { Cell::new(false) };
+    /// the folder was said, a failure was said (once each is enough)
+    static NP_TOLD: Cell<(bool, bool)> = const { Cell::new((false, false)) };
+}
+
+/// The longest name the now-playing files hold, in characters (four bytes each at
+/// most: the line stays under the 1 KB the app's side takes).
+const NP_MAX_CHARS: usize = 250;
+
+/// Writes the song that plays into the now-playing files (the app's side makes
+/// them: now-playing.txt and now-playing.json in Documents\Femboy Spotify). Called
+/// when the song changes and when it starts or stops playing; nothing is done
+/// while the switch is off or when the files say it already.
+pub fn write_now_playing() {
+    let Some((text, json)) = st(|s| {
+        if !is_on(s, "now-playing-file") {
+            return None;
+        }
+        let t = s.now.as_ref().filter(|t| is_song(t))?;
+        // (the app's side takes one line of at most 1 KB and 8 KB of facts: a name
+        // that goes on and on is cut, so the files are written all the same)
+        let short = |text: &str| -> String { text.chars().take(NP_MAX_CHARS).collect() };
+        // (one line, whatever the names hold)
+        let line = if t.artists.is_empty() { t.name.clone() } else { format!("{} - {}", t.artists, t.name) };
+        let line: String = line.chars().take(NP_MAX_CHARS).map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let facts = json!({
+            "title": short(&t.name),
+            "artist": short(&t.artists),
+            "album": short(&t.album),
+            "cover": t.image_large.as_ref().or(t.image.as_ref()).filter(|u| u.len() <= 1024),
+            "duration_ms": t.duration_ms,
+            "playing": s.playing,
+        });
+        Some((line, facts.to_string()))
+    }) else {
+        return;
+    };
+    if NP_SENT.with(|l| *l.borrow() == json) {
+        return;
+    }
+    NP_SENT.with(|l| *l.borrow_mut() = json.clone());
+    NP_NEXT.with(|n| *n.borrow_mut() = Some((text, json)));
+    // one write at a time, the newest last: two on their way could land in either order
+    if NP_WRITING.with(|w| w.replace(true)) {
+        return;
+    }
+    spawn(async {
+        while let Some((text, json)) = NP_NEXT.with(|n| n.borrow_mut().take()) {
+            let (told, failed) = NP_TOLD.with(|t| t.get());
+            match invoke::<String>("now_playing_write", json!({ "text": text, "json": json })).await {
+                Ok(dir) if !told => {
+                    NP_TOLD.with(|t| t.set((true, failed)));
+                    toast(format!("the now-playing files are in {dir} ♡"));
+                }
+                Ok(_) => {}
+                Err(e) if !failed => {
+                    NP_TOLD.with(|t| t.set((told, true)));
+                    toast(format!("couldn't write the now-playing file: {e}"));
+                }
+                Err(_) => {}
+            }
+        }
+        NP_WRITING.with(|w| w.set(false));
+    });
 }

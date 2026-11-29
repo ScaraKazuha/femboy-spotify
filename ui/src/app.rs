@@ -38,6 +38,10 @@ pub fn render() {
     toggle(&el("btn-back"), "off", !back);
     toggle(&el("btn-forward"), "off", !fwd);
     fix_list_window();
+    // the Trash page asks Spotify for the names it could not show
+    if name == "trash" {
+        crate::trash::page_drawn();
+    }
 }
 
 /// A new page opens at the top; the page being left remembers where it was scrolled.
@@ -168,6 +172,10 @@ pub fn open_liked() {
 
 /// history of what you played in femboy spotify (kept on this computer)
 fn remember(t: &Track) {
+    // shy mode: nothing is remembered here (Spotify itself still sees the play)
+    if crate::ext::on("shy-mode") {
+        return;
+    }
     let mut h: Vec<TrackItem> = store_get("history", vec![]);
     h.retain(|x| x.uri != t.uri);
     h.insert(0, item(t.clone()));
@@ -570,11 +578,28 @@ pub fn render_play_state() {
     set_icon(&el("btn-repeat"), if repeat == "one" { "repeat-one" } else { "repeat" });
     toggle(&el("btn-repeat"), "active", repeat != "off");
     set_icon(&el("btn-mute"), if muted || volume == 0.0 { "volume-off" } else { "volume" });
+    // the now-playing file says whether the song plays (an extension: it looks
+    // at its switch first, and writes only what the file does not say yet)
+    crate::ext::write_now_playing();
 }
 
 thread_local! {
     /// what `tick` drew last (the page is only touched when something changes)
     static TICK_LAST: std::cell::RefCell<(String, String, String)> = std::cell::RefCell::default();
+    /// what the sleep timer's chip says ("": it is hidden)
+    static SLEEP_LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// What the sleep timer's chip in the player bar says: the time it has left, or
+/// nothing while no timer runs.
+fn sleep_left(s: &State) -> String {
+    if s.sleep.end_of_track.is_some() {
+        "end of song".into()
+    } else if s.sleep.until > 0.0 {
+        fmt(s.sleep.until - js_sys::Date::now())
+    } else {
+        String::new()
+    }
 }
 
 pub fn tick() {
@@ -582,7 +607,16 @@ pub fn tick() {
     if document().hidden() {
         return; // minimized: nothing to draw
     }
-    let (pos, dur, drag) = st(|s| (s.position(), s.duration(), s.seek_drag));
+    let (pos, dur, drag, sleep) = st(|s| (s.position(), s.duration(), s.seek_drag, sleep_left(s)));
+    // the sleep timer counts down next to the song's own time
+    if SLEEP_LAST.with(|l| *l.borrow() != sleep) {
+        let chip = el("sleep-left");
+        // (the little moon is not for the Spotify look, which has no drawings)
+        let moon = if sleep.is_empty() || crate::icons::plain() { "" } else { "☾ " };
+        set_text(&chip, &format!("{moon}{sleep}"));
+        toggle(&chip, "hidden", sleep.is_empty());
+        SLEEP_LAST.with(|l| *l.borrow_mut() = sleep);
+    }
     let pct = if dur > 0.0 { pos / dur * 100.0 } else { 0.0 };
     let bar = format!("{:.2}%", pct);
     let (left, right) = (fmt(pos), format!("-{}", fmt(dur - pos)));
@@ -1362,6 +1396,43 @@ fn play_with_radio(t: TrackItem) {
     });
 }
 
+/// Shuffle+ (an extension): plays `tracks` in a truly random order. Spotify's own
+/// shuffle keeps songs of one artist apart and favours some; this is a plain
+/// Fisher-Yates shuffle, sent as a list of its own (so Spotify's history shows no
+/// playlist for it), with Spotify's shuffle switched off.
+pub fn shuffle_plus(mut tracks: Vec<TrackItem>, label: &str) {
+    // what is in the bin would only be skipped song by song
+    st(|s| {
+        if crate::trash::in_use(s) {
+            tracks.retain(|t| !crate::trash::is_binned(s, t));
+        }
+    });
+    if tracks.is_empty() {
+        return toast("no songs here to shuffle~");
+    }
+    for i in (1..tracks.len()).rev() {
+        let j = (js_sys::Math::random() * (i + 1) as f64) as usize;
+        tracks.swap(i, j.min(i));
+    }
+    // (a list without a context is sent as one page of at most 500 songs)
+    tracks.truncate(500);
+    if st(|s| std::mem::replace(&mut s.shuffle, false)) {
+        render_play_state();
+        set_option("shuffle", false);
+    }
+    toast(format!("Shuffle+: {} songs in a new order ✧", tracks.len()));
+    play_from(tracks, 0, &format!("{label} (shuffle+)"), None);
+}
+
+/// "Shuffle+" in a page's menu, and its key: the songs of the page on screen.
+pub fn shuffle_plus_page() {
+    if !crate::ext::on("shuffle-plus") {
+        return toast("Shuffle+ is switched off: its switch is on the Extensions tab");
+    }
+    let (tracks, label) = st(|s| (s.view_tracks(), if s.view.title.is_empty() { "songs".to_string() } else { s.view.title.clone() }));
+    shuffle_plus(tracks, &label);
+}
+
 pub fn select_row(i: usize) {
     st(|s| s.view.selected = Some(i));
     let main = main_el();
@@ -1819,8 +1890,8 @@ pub async fn ask_name(title: &str, value: &str, ok: &str, confirm_only: bool, te
     toggle(&inp, "hidden", confirm_only);
     inp.set_value(value);
     set_text(&el("ask-ok"), ok);
-    // deleting gets the red button (and so does "reset everything")
-    toggle(&el("ask-ok"), "danger", confirm_only && matches!(ok, "delete" | "reset"));
+    // deleting gets the red button (and so do "reset everything" and "empty the bin")
+    toggle(&el("ask-ok"), "danger", confirm_only && matches!(ok, "delete" | "reset" | "empty"));
     remove_class(&boxed, "hidden");
     if confirm_only {
         // nothing to type in: the keys go to "cancel", the harmless one

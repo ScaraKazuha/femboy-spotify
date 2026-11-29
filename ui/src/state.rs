@@ -280,6 +280,18 @@ pub struct State {
     /// "jump to the playing song" opened a list that is still loading: (the page's
     /// seq, the song's uri). The jump is made when that page has its songs.
     pub pending_jump: Option<(u64, String)>,
+    // what the playback extensions keep (see ext.rs, trash.rs, bookmarks.rs)
+    /// the trash bin: uris of songs that are skipped...
+    pub trash_tracks: HashSet<String>,
+    /// ...and of artists whose songs are (uri -> name; "" until the name is known)
+    pub trash_artists: HashMap<String, String>,
+    /// the A-B loop of the song that plays: where it starts and ends (ms)
+    pub loop_a: Option<f64>,
+    pub loop_b: Option<f64>,
+    pub bookmarks: Vec<crate::bookmarks::Bookmark>,
+    /// a bookmarked moment was opened: (the song's uri, where to seek once Spotify
+    /// plays it, when it was asked). Let go after use, or after 10 seconds.
+    pub pending_seek: Option<(String, f64, f64)>,
 }
 
 impl State {
@@ -345,6 +357,12 @@ impl State {
             library_loaded: false,
             keymap: crate::keys::load(),
             pending_jump: None,
+            trash_tracks: HashSet::new(),
+            trash_artists: HashMap::new(),
+            loop_a: None,
+            loop_b: None,
+            bookmarks: vec![],
+            pending_seek: None,
         }
     }
 

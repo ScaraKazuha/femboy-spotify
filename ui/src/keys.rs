@@ -58,6 +58,12 @@ pub const ACTIONS: &[Action] = &[
     Action { id: "cheats", label: "This cheat sheet", defaults: &["Shift+/"], run: open_cheats },
     Action { id: "palette", label: "Command palette", defaults: &["Ctrl+K"], run: crate::palette::open },
     Action { id: "close", label: "Close hints, palette or menu", defaults: &["Escape"], run: close_things },
+    // the playback extensions (each says so when its switch is off)
+    Action { id: "shuffle-plus", label: "Shuffle+ this page", defaults: &[], run: app::shuffle_plus_page },
+    Action { id: "loop-a", label: "Loop starts here", defaults: &["["], run: || crate::ext::loop_here(false) },
+    Action { id: "loop-b", label: "Loop ends here", defaults: &["]"], run: || crate::ext::loop_here(true) },
+    Action { id: "loop-clear", label: "Clear loop", defaults: &["Backslash"], run: crate::ext::loop_clear_said },
+    Action { id: "bookmark", label: "Bookmarks", defaults: &["B"], run: crate::bookmarks::open_page },
 ];
 
 /// The actions a key that is held down goes on doing. Every other one runs once

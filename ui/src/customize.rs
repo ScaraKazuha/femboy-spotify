@@ -518,6 +518,12 @@ pub fn click(action: &str, arg: &str, el: &Element) {
         ("key" | "keys", _) => crate::keys::click(action, arg, el),
         // a page's card on the Library page
         ("page", id) => crate::pages::open(id),
+        // the trash bin: its chip on an artist's page, the buttons of its own page
+        ("bin-artist" | "trash" | "trash-restore", _) => crate::trash::click(action, arg),
+        // the Bookmarks page
+        ("bm-open" | "bm-del", _) => crate::bookmarks::click(action, arg),
+        // the sleep timer's time left, in the player bar
+        ("sleep", "menu") => crate::menu::open_sleep_menu(el.clone()),
         // the Layout tab: the sidebar's buttons...
         ("side-up" | "side-down", id) => {
             crate::pages::move_side(id, action == "side-up");

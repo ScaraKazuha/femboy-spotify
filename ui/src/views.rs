@@ -201,6 +201,9 @@ fn pad(class: &str, rows: usize, h: f64) -> String {
 pub fn tracks_html(s: &State, tracks: &[TrackItem], o: &RowOpts) -> String {
     let cur = s.now.as_ref().map(|t| t.uri.as_str());
     let small = small_thumbs();
+    // the songs that are in the trash bin are dimmed (asked per row only while
+    // something is in it)
+    let bin = crate::trash::in_use(s);
     // (the same two pictures on every row: made once)
     let (play, dots) = (icon("play"), icon("dots"));
     let cell = |shown: bool, html: &str| if shown { html.to_string() } else { String::new() };
@@ -232,7 +235,7 @@ pub fn tracks_html(s: &State, tracks: &[TrackItem], o: &RowOpts) -> String {
             None => esc(&t.album),
         };
         html.push_str(&format!(
-            r#"<div class="trow {playing_cls}{selected_cls}" data-index="{i}" data-n="{num}">
+            r#"<div class="trow {playing_cls}{selected_cls}{trashed_cls}" data-index="{i}" data-n="{num}">
         <div class="tnum"><span class="n">{numtxt}</span><button class="tplay" data-play="{i}" data-tip="play {name}" aria-label="play {name}">{play}</button></div>
         <div class="tmain"><img src="{img}" alt="" loading="lazy"><div class="ttext"><div class="tname">{name}</div><div class="tartist">{flag}{artists}</div></div></div>
         {album}{date}{pop}{rate}{queue_btn}{like}
@@ -241,6 +244,7 @@ pub fn tracks_html(s: &State, tracks: &[TrackItem], o: &RowOpts) -> String {
       </div>"#,
             playing_cls = if playing { "playing" } else { "" },
             selected_cls = if o.selected == Some(i) { " selected" } else { "" },
+            trashed_cls = if bin && crate::trash::is_binned(s, t) { " trashed" } else { "" },
             num = n + 1,
             numtxt = if playing { "♪".to_string() } else { (n + 1).to_string() },
             name = esc(&t.name),
@@ -958,6 +962,7 @@ fn artist_html(s: &State, v: &View) -> String {
     <div class="list-actions">
       {play}
       <button class="chip icon-chip follow-btn {fcls}" id="artist-follow">{ficon}{flabel}</button>
+      {bin}
       {more}
     </div>
     {popular}
@@ -981,6 +986,8 @@ fn artist_html(s: &State, v: &View) -> String {
         fcls = if following { "active" } else { "" },
         ficon = icon(if following { "following" } else { "follow" }),
         flabel = if following { "Following" } else { "Follow" },
+        // the trash bin's chip (an extension: not there while it is off)
+        bin = if crate::ext::is_on(s, "trash-bin") && v.uri.starts_with("spotify:artist:") { crate::trash::artist_chip(s, &v.uri) } else { String::new() },
         more = list_more(&v.title, ""),
         popular = if v.top.is_empty() { String::new() } else { format!("{}{}", section_head("Popular"), tracks_html(s, &v.top, &base_opts(s))) },
         albums = if v.albums.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Albums"), cards(&v.albums)) },
