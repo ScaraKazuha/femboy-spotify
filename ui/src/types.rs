@@ -24,6 +24,15 @@ pub struct Track {
     pub artist_list: Vec<ArtistRef>,
     pub album_uri: Option<String>,
     pub added_at: Option<f64>,
+    pub explicit: bool,
+    /// Spotify's own 0..=100
+    pub popularity: i32,
+    pub has_lyrics: bool,
+    /// the album's release year (0 = unknown)
+    pub year: i32,
+    /// its place on the disc, and which disc
+    pub number: i32,
+    pub disc: i32,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

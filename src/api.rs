@@ -49,6 +49,15 @@ pub struct Track {
     pub album_uri: Option<String>,
     /// when it was added to Liked Songs / the playlist (ms since 1970)
     pub added_at: Option<i64>,
+    pub explicit: bool,
+    /// Spotify's own 0..=100
+    pub popularity: i32,
+    pub has_lyrics: bool,
+    /// the album's release year (0 when Spotify gives none)
+    pub year: i32,
+    /// its place on the disc, and which disc
+    pub number: i32,
+    pub disc: i32,
 }
 
 /// A playlist, album or artist shown as a card (history, search results).
@@ -909,6 +918,12 @@ fn convert_track(uri: &str, t: &LsTrack) -> Track {
         artist_list: artist_refs(&t.artists),
         album_uri: t.album.id.to_uri().ok(),
         added_at: None,
+        explicit: t.is_explicit,
+        popularity: t.popularity,
+        has_lyrics: t.has_lyrics,
+        year: t.album.date.year(),
+        number: t.number,
+        disc: t.disc_number,
     }
 }
 

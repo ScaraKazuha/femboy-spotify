@@ -38,6 +38,8 @@ features = [
   "HtmlElement",
   "HtmlImageElement",
   "HtmlInputElement",
+  "HtmlSelectElement",
+  "HtmlTextAreaElement",
   "KeyboardEvent",
   "Location",
   "MediaQueryList",

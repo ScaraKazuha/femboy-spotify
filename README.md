@@ -96,6 +96,7 @@ no Spotify login needed (`?shot` starts a song, `?theme=dark`, `?update`, `?nopl
 
 - `ui/src/app.rs` what the interface does (pages, playback, devices, playlists, lyrics...)
 - `ui/src/views.rs` the HTML of each page, `ui/src/menu.rs` the pop-up menus, `ui/src/events.rs` the buttons
+- `ui/src/customize.rs` the Customize page, `ui/src/ext.rs` the built-in extensions (switches on that page) and the moments the app calls them, `ui/src/prefs.rs` where settings are kept
 - `ui/src/demo.rs` the pretend backend for demo mode
 
 The app's side lives in `src/`: `auth.rs` (login), `api.rs` (Spotify's internal services + lyrics),

@@ -212,6 +212,15 @@ pub fn store_remove(key: &str) {
     }
 }
 
+/// The text under a key exactly as it is stored (no JSON reading).
+pub fn store_raw(key: &str) -> Option<String> {
+    storage().and_then(|s| s.get_item(key).ok().flatten())
+}
+
+pub fn store_set_raw(key: &str, text: &str) -> bool {
+    storage().is_some_and(|s| s.set_item(key, text).is_ok())
+}
+
 // ---------- toasts ----------
 
 thread_local! {

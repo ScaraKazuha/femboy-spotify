@@ -68,8 +68,121 @@ fn svg(name: &str) -> &'static str {
         "following" => r##"<circle cx="9" cy="8" r="3.4"/><path d="M2.8 20c.4-3.6 3-5.6 6.2-5.6s5.8 2 6.2 5.6M16 11l2 2 4-4"/>"##,
         "save-album" => r##"<circle cx="12" cy="12" r="9"/><path d="M12 7.5v9M7.5 12h9"/>"##,
         "album-saved" => r##"<circle cx="12" cy="12" r="9" fill="currentColor"/><path d="m7.8 12.3 2.8 2.8 5.6-5.8" stroke="#000"/>"##,
+        // the art slots (SLOTS below): plain shapes for the Spotify look
+        "palette" => r##"<path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 1.9-1 1.5-2.2-.5-1.4.4-2.8 1.9-2.8H18a3 3 0 0 0 3-3c0-5-4-9-9-9z"/><path d="M8 10.5h.01M12 7.5h.01M16 10.5h.01" stroke-width="2.6"/>"##,
+        "extensions" => r##"<rect x="4" y="9" width="11" height="11" rx="2"/><path d="M15 12.5h2.5a2 2 0 1 1 0 4H15M7.5 9V6.5a2 2 0 1 1 4 0V9"/>"##,
+        "snippets" => r##"<path d="M9 4.5c-2 0-3 1-3 3v2c0 1.5-.8 2.5-2 2.5 1.2 0 2 1 2 2.5v2c0 2 1 3 3 3M15 4.5c2 0 3 1 3 3v2c0 1.5.8 2.5 2 2.5-1.2 0-2 1-2 2.5v2c0 2-1 3-3 3"/>"##,
+        "shortcuts" => r##"<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/>"##,
+        "layout" => r##"<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15M9.5 11h11"/>"##,
+        "backup" => r##"<path d="M5 4.5h11l3 3V19a.5.5 0 0 1-.5.5h-13A.5.5 0 0 1 5 19z"/><path d="M8.5 4.5v5h6v-5M8.5 19.5v-6h7v6"/>"##,
+        "export" => r##"<path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"/>"##,
+        "import" => r##"<path d="M12 4v11M8 11l4 4 4-4"/><path d="M5 14v4.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V14"/>"##,
+        "reset" => r##"<path d="M5 12a7 7 0 1 0 2.2-5.1"/><path d="M4.5 4.5v4h4"/>"##,
+        "labs" => r##"<path d="M9.5 3.5h5M10.5 3.5v6L5.2 18a1.6 1.6 0 0 0 1.4 2.5h10.8a1.6 1.6 0 0 0 1.4-2.5l-5.3-8.5v-6M7.8 14.5h8.4"/>"##,
+        "info" => r##"<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/>"##,
+        "check" => r##"<path d="m5 12.5 4.5 4.5L19 7.5"/>"##,
+        "trash" => r##"<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.9 12.5h9.2L17.5 7M10 11v5M14 11v5"/>"##,
+        "trash-on" => r##"<path d="M4.5 7h15M9.5 7V4.5h5V7"/><path fill="currentColor" d="M6.5 7l.9 12.5h9.2L17.5 7z"/>"##,
+        "ban-artist" => r##"<circle cx="10" cy="8" r="3.6"/><path d="M3.5 20c.9-3.6 3.4-5.4 6.5-5.4.8 0 1.5.1 2.2.3"/><circle cx="17.5" cy="17.5" r="3.5"/><path d="m15.1 19.9 4.8-4.8"/>"##,
+        "bookmarks" => r##"<path d="M8.5 7h9.5v13.5l-4.75-3.3-4.75 3.3z"/><path d="M5.5 16V3.5H15"/>"##,
+        "bookmark-add" => r##"<path d="M6.5 3.5h11v17L12 16.6l-5.5 3.9z"/><path d="M12 7.5v5M9.5 10h5"/>"##,
+        "loop-ab" => r##"<path d="M7 5H4.5v14H7M17 5h2.5v14H17M8.5 12h7M13 9.5l2.5 2.5-2.5 2.5"/>"##,
+        "loop-a" => r##"<path d="M8 5H5.5v14H8M11 12h8.5"/>"##,
+        "loop-b" => r##"<path d="M16 5h2.5v14H16M4.5 12H13"/>"##,
+        "shuffle-true" => r##"<path d="M3 7h3l9 10h6M3 17h3l3-3.3M12.7 9.6 15 7h6M18.5 4.5 21 7l-2.5 2.5M18.5 14.5 21 17l-2.5 2.5"/><path d="M12 3.5h.01M12 20.5h.01" stroke-width="2.6"/>"##,
+        "play-next" => r##"<path fill="currentColor" stroke="none" d="M4 4.8v7.4a.7.7 0 0 0 1.1.6l5.6-3.7a.7.7 0 0 0 0-1.2L5.1 4.2a.7.7 0 0 0-1.1.6z"/><path d="M14.5 8.5H20M4 16h16M4 20.5h10"/>"##,
+        "queue-remove" => r##"<path d="M4 6.5h16M4 12h9M4 17.5h7M15.5 16.5h5"/>"##,
+        "copy-playlist" => r##"<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>"##,
+        "stats" => r##"<path d="M6 19.5V11M12 19.5v-15M18 19.5V14"/>"##,
+        "new-releases" => r##"<circle cx="11" cy="13" r="7.5"/><circle cx="11" cy="13" r="2"/><path d="M19 2.5v5M16.5 5h5"/>"##,
+        "full-view" => r##"<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><rect x="9" y="9" width="6" height="6" rx="1"/>"##,
+        "fullscreen-exit" => r##"<path d="M9 4v5H4M15 4v5h5M20 15h-5v5M4 15h5v5"/>"##,
+        "lyrics-popup" => r##"<path d="M12 6H5.5A1.5 1.5 0 0 0 4 7.5v11A1.5 1.5 0 0 0 5.5 20h11a1.5 1.5 0 0 0 1.5-1.5V12M14.5 4H20v5.5M20 4l-8.5 8.5"/>"##,
+        "restore" => r##"<rect x="4.5" y="8.5" width="11" height="11" rx="1.5"/><path d="M8.5 8.5v-4h11v11h-4"/>"##,
+        "pin" => r##"<path d="M9 3.5h6l-1 6 3 3.5H7l3-3.5zM12 13v7.5"/>"##,
+        "pin-on" => r##"<path fill="currentColor" d="M9 3.5h6l-1 6 3 3.5H7l3-3.5z"/><path d="M12 13v7.5"/>"##,
+        "shy" => r##"<path d="M3 12s3.3-6 9-6 9 6 9 6-3.3 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/><path d="m4.5 19.5 15-15"/>"##,
+        "device-computer" => r##"<rect x="5" y="5" width="14" height="10" rx="1.5"/><path d="M2.5 19h19"/>"##,
+        "device-phone" => r##"<rect x="7.5" y="3" width="9" height="18" rx="2"/><path d="M11 17.5h2"/>"##,
+        "device-speaker" => r##"<rect x="6.5" y="3" width="11" height="18" rx="2"/><circle cx="12" cy="14.5" r="3"/><path d="M12 7h.01"/>"##,
+        "device-tv" => r##"<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8.5 20.5h7"/>"##,
+        "theme-auto" => r##"<circle cx="12" cy="12" r="8.5"/><path fill="currentColor" stroke="none" d="M12 3.5a8.5 8.5 0 0 1 0 17z"/>"##,
+        "autostart" => r##"<path d="M12 3.5v8M7 6.8a7.5 7.5 0 1 0 10 0"/>"##,
+        "pause-big" => r##"<rect x="5.5" y="4" width="4.5" height="16" rx="1.3" fill="currentColor"/><rect x="14" y="4" width="4.5" height="16" rx="1.3" fill="currentColor"/>"##,
+        "timer-off" => r##"<circle cx="12" cy="13.5" r="7.5"/><path d="M9.5 2.5h5M4 4.5l16 16.5"/>"##,
+        "end-of-song" => r##"<path d="M4 12h11M11.5 8l4 4-4 4M19.5 5v14"/>"##,
         _ => "",
     }
+}
+
+// The names of the pictures in ui/art/icons, listed when the app is built (build.rs):
+// `pub const ART: &[&str]`, sorted. Asking the files at start instead would mean
+// dozens of failed requests and a second draw under the user.
+include!(concat!(env!("OUT_DIR"), "/art.rs"));
+
+/// Is there a picture art/icons/<name>.png?
+pub fn has_art(name: &str) -> bool {
+    ART.binary_search(&name).is_ok()
+}
+
+/// How many of <base>-1.png, <base>-2.png ... exist in a row (at most `max`):
+/// the frames of a little animation.
+#[allow(dead_code)] // first used by the pictures that move (the pet, the vinyl...)
+pub fn frames(base: &str, max: usize) -> usize {
+    (1..=max).take_while(|i| has_art(&format!("{base}-{i}"))).count()
+}
+
+/// Drop-in art slots: (icon name, the icon shown until a picture is dropped in).
+/// A file art/icons/<name>.png takes the slot over at the next build; in the
+/// Spotify look the slot has its own line shape (see `svg`).
+const SLOTS: &[(&str, &str)] = &[
+    ("palette", "sparkle"),
+    ("extensions", "sparkle"),
+    ("snippets", "pen"),
+    ("shortcuts", "menu"),
+    ("layout", "library"),
+    ("backup", "share"),
+    ("export", "share"),
+    ("import", "plus"),
+    ("reset", "clear-queue"),
+    ("labs", "sparkle"),
+    ("info", "sparkle"),
+    ("check", "check-circle"),
+    ("trash", "delete"),
+    ("trash-on", "delete"),
+    ("ban-artist", "user"),
+    ("bookmarks", "link"),
+    ("bookmark-add", "plus"),
+    ("loop-ab", "repeat"),
+    ("loop-a", "chevron-left"),
+    ("loop-b", "chevron-right"),
+    ("shuffle-true", "shuffle"),
+    ("play-next", "queue"),
+    ("queue-remove", "minus"),
+    ("copy-playlist", "plus"),
+    ("stats", "pie"),
+    ("new-releases", "disc"),
+    ("full-view", "fullscreen"),
+    ("fullscreen-exit", "fullscreen"),
+    ("lyrics-popup", "mic"),
+    ("restore", "maximize"),
+    ("pin", "plus-circle"),
+    ("pin-on", "check-circle"),
+    ("shy", "moon"),
+    ("device-computer", "devices"),
+    ("device-phone", "devices"),
+    ("device-speaker", "volume"),
+    ("device-tv", "mini"),
+    ("theme-auto", "devices"),
+    ("autostart", "devices"),
+    ("pause-big", "play"),
+    // no picture: nothing is shown
+    ("timer-off", ""),
+    ("end-of-song", ""),
+];
+
+fn slot(name: &str) -> Option<&'static str> {
+    SLOTS.iter().find(|(n, _)| *n == name).map(|(_, fallback)| *fallback)
 }
 
 /// Player buttons marked `data-art` use these pictures for their icon name.
@@ -163,8 +276,13 @@ pub fn plain() -> bool {
 
 pub fn icon_cls(name: &str, cls: &str) -> String {
     if !plain() {
+        // the hand-drawn set first: a file that happens to carry an icon's name
+        // (queue.png, play.png: the player's own set) must not take that icon over
         if let Some(file) = icon_art(name) {
             return art_img(file, cls);
+        }
+        if let Some(fallback) = slot(name) {
+            return if has_art(name) { art_img(name, cls) } else { icon_cls(fallback, cls) };
         }
     } else if let Some(shape) = crate::spot_icons::spot(name) {
         return format!(r#"<svg class="ico spot {cls}" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">{shape}</svg>"#);
@@ -179,6 +297,11 @@ fn icon_for(el: &Element, name: &str) -> String {
     if el.has_attribute("data-art") && !plain() {
         if let Some(file) = player_art(name) {
             return art_img(file, "");
+        }
+        // an empty slot on a player button falls back to the player's drawn picture
+        // (not to a thin line icon next to the drawn ones)
+        if let Some(fallback) = slot(name) {
+            return if has_art(name) { art_img(name, "") } else { icon_for(el, fallback) };
         }
     }
     icon(name)

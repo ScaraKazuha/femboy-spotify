@@ -268,6 +268,7 @@ pub fn update_sidebar() {
         "library" => "library",
         "queue" => "queue",
         "recent" => "recent",
+        "customize" => "customize",
         _ if kind == "liked" => "liked",
         _ => "",
     };
@@ -356,6 +357,7 @@ thread_local! {
 }
 
 pub fn tick() {
+    crate::ext::tick(st(|s| s.position()), document().hidden());
     if document().hidden() {
         return; // minimized: nothing to draw
     }
@@ -636,6 +638,7 @@ pub fn set_now(t: Track) {
     });
     if changed {
         check_sleep_on_track_change(&t.uri);
+        crate::ext::track_changed(&t);
         if t.uri.starts_with("spotify:track:") {
             remember(&t);
         }
@@ -791,6 +794,7 @@ fn on_remote_track(uri: String) {
             });
             if ok {
                 render_now();
+                crate::ext::track_ready(&info);
             }
         }
     });
@@ -837,6 +841,21 @@ pub fn apply_remote(r: RemoteState) {
     render_play_state();
     if !has_class(&el("devices-pop"), "hidden") {
         render_devices();
+    }
+    // Spotify says the song on screen really plays now (a clicked song is shown a
+    // moment before that): the extensions may judge it, once per start
+    if let Some(uri) = r.track_uri.as_deref().filter(|_| r.playing) {
+        let confirmed = st(|s| {
+            let t = s.now.clone().filter(|n| n.uri == uri && s.confirmed_uri != uri)?;
+            s.confirmed_uri = uri.to_string();
+            Some(t)
+        });
+        if let Some(t) = confirmed {
+            crate::ext::track_confirmed(&t);
+        }
+        if uri.starts_with("spotify:episode:") {
+            crate::ext::episode_playing(uri);
+        }
     }
 }
 
@@ -1844,34 +1863,52 @@ pub fn install_update() {
     });
 }
 
-// ---------- customize banner ----------
+// ---------- the Customize page, the banner ----------
 
+/// Opens the Customize page (see customize.rs) on the tab used last.
 pub fn open_customize() {
-    st(|s| s.pending_banner = None);
-    input("banner-title").set_value(&store_get("bannerTitle", String::new()));
-    input("banner-file").set_value("");
-    remove_class(&el("customize"), "hidden");
+    if st(|s| s.view.name == "customize") {
+        return;
+    }
+    crate::customize::forget_drafts();
+    let view = st(|s| {
+        s.pending_banner = None;
+        let mut v = s.new_view("customize");
+        v.tab = crate::customize::start_tab();
+        v
+    });
+    go(view, true);
+}
+
+/// Draws the Themes tab again after the banner changed. Not while its title is being
+/// typed: drawing would take the cursor out of the field.
+fn redraw_banner_controls() {
+    let typing = document().active_element().is_some_and(|a| a.id() == "banner-title");
+    if !typing && st(|s| s.view.name == "customize") {
+        render();
+    }
 }
 
 pub fn reset_banner() {
     store_remove("banner");
     store_remove("bannerTitle");
-    add_class(&el("customize"), "hidden");
-    if st(|s| s.view.name == "home") {
-        render();
-    }
+    st(|s| s.pending_banner = None);
+    crate::customize::forget_drafts();
     toast("banner reset ♡");
+    redraw_banner_controls();
 }
 
 pub fn save_banner() {
-    store_set("bannerTitle", &input("banner-title").value().trim().to_string());
-    if let Some(b) = st(|s| s.pending_banner.clone()) {
-        if !store_set("banner", &b) {
-            toast("that picture is too big, try a smaller one~");
-        }
+    if let Some(title) = crate::customize::typed_title() {
+        store_set("bannerTitle", &title);
     }
-    add_class(&el("customize"), "hidden");
-    if st(|s| s.view.name == "home") { render() } else { go_home() }
+    let fits = match st(|s| s.pending_banner.take()) {
+        Some(b) => store_set("banner", &b),
+        None => true,
+    };
+    crate::customize::forget_drafts();
+    toast(if fits { "banner saved ♡" } else { "that picture is too big, try a smaller one~" });
+    redraw_banner_controls();
 }
 
 /// Shrinks a picked picture to at most `max_w` wide, as a JPEG data URL.

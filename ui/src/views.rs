@@ -43,6 +43,18 @@ pub fn artist_links(t: &Track) -> String {
         .join(", ")
 }
 
+/// The "E" of an explicit song. It goes in front of the artist names: after the song's
+/// name it would be cut off together with a long name.
+pub fn explicit_flag(t: &Track) -> &'static str {
+    if !t.explicit {
+        ""
+    } else if !crate::icons::plain() && crate::icons::has_art("explicit") {
+        r#"<img class="tflag" src="art/icons/explicit.png" alt="E" data-tip="explicit" draggable="false">"#
+    } else {
+        r#"<span class="tflag" data-tip="explicit">E</span>"#
+    }
+}
+
 pub fn like_button(s: &State, t: &Track, i: usize) -> String {
     let saved = s.saved.contains(&t.id);
     format!(
@@ -71,12 +83,51 @@ pub struct RowOpts {
     /// the rest is empty space of the same height, so scrolling looks the same
     pub window: Option<(usize, usize, f64)>,
     pub selected: Option<usize>,
+    // optional columns (each is filled in by the extension that owns it)
+    pub queue_btn: bool,
+    pub remove_btn: bool,
+    pub pop: bool,
+    pub rate: bool,
 }
 
 impl Default for RowOpts {
     fn default() -> Self {
-        RowOpts { album: true, dates: false, offset: 0, head: true, window: None, selected: None }
+        RowOpts {
+            album: true,
+            dates: false,
+            offset: 0,
+            head: true,
+            window: None,
+            selected: None,
+            queue_btn: false,
+            remove_btn: false,
+            pop: false,
+            rate: false,
+        }
     }
+}
+
+/// The columns of a song row (the grid template), in the order the cells are drawn.
+/// The one place that knows them: `tracks_html` puts it on the list as `--cols` and
+/// draws the head and the rows from the same flags.
+pub fn grid_cols(o: &RowOpts) -> String {
+    let mut cols = vec!["40px", if o.album { "minmax(0,1.6fr)" } else { "minmax(0,1fr)" }];
+    for (shown, width) in [
+        (o.album, "minmax(0,1fr)"),
+        (o.dates, "minmax(90px,.55fr)"),
+        (o.pop, "64px"),
+        (o.rate, "112px"),
+        (o.queue_btn, "36px"),
+        (true, "36px"), // liked mark
+        (true, "56px"), // time
+        (true, "36px"), // "•••"
+        (o.remove_btn, "36px"),
+    ] {
+        if shown {
+            cols.push(width);
+        }
+    }
+    cols.join(" ")
 }
 
 /// Lists longer than this draw only the rows around what's on screen.
@@ -86,7 +137,9 @@ pub const WINDOW_FIRST: usize = 40;
 /// a row's height until the real one is measured
 pub const ROW_H: f64 = 60.0;
 
-pub fn row_opts(v: &View, len: usize) -> RowOpts {
+/// How the rows of the list page `v` are drawn. (`_s`: extensions and snippets
+/// switch columns on and off from here.)
+pub fn row_opts(_s: &State, v: &View, len: usize) -> RowOpts {
     let window = (len > WINDOW_FROM).then(|| {
         let (a, b) = if v.win.1 == 0 { (0, WINDOW_FIRST) } else { v.win };
         let b = b.min(len);
@@ -109,14 +162,18 @@ fn pad(class: &str, rows: usize, h: f64) -> String {
 /// `offset` numbers the rows when one list is split into sections (the queue).
 pub fn tracks_html(s: &State, tracks: &[Track], o: &RowOpts) -> String {
     let cur = s.now.as_ref().map(|t| t.uri.clone());
-    let cls = format!("{} {}", if o.album { "" } else { "no-album" }, if o.dates { "has-date" } else { "" });
-    let mut html = format!(r#"<div class="tracks {cls}">"#);
+    let cell = |shown: bool, html: &str| if shown { html.to_string() } else { String::new() };
+    let mut html = format!(r#"<div class="tracks" style="--cols: {}">"#, grid_cols(o));
     if o.head {
         html.push_str(&format!(
-            r#"<div class="trow head"><div class="tnum">#</div><div>title</div>{}{}<div></div><div class="tdur">{}</div><div></div></div>"#,
-            if o.album { "<div>album</div>" } else { "" },
-            if o.dates { "<div>date added</div>" } else { "" },
+            r#"<div class="trow head"><div class="tnum">#</div><div>title</div>{}{}{}{}{}<div></div><div class="tdur">{}</div><div></div>{}</div>"#,
+            cell(o.album, "<div>album</div>"),
+            cell(o.dates, "<div>date added</div>"),
+            cell(o.pop, "<div></div>"),
+            cell(o.rate, "<div></div>"),
+            cell(o.queue_btn, "<div></div>"),
             icon_cls("clock", "head-clock"),
+            cell(o.remove_btn, "<div></div>"),
         ));
     }
     let (first, end) = match o.window {
@@ -136,10 +193,10 @@ pub fn tracks_html(s: &State, tracks: &[Track], o: &RowOpts) -> String {
         html.push_str(&format!(
             r#"<div class="trow {playing_cls}{selected_cls}" data-index="{i}" data-n="{num}">
         <div class="tnum"><span class="n">{numtxt}</span><button class="tplay" data-play="{i}" title="play {name}">{play}</button></div>
-        <div class="tmain"><img src="{img}" alt="" loading="lazy"><div class="ttext"><div class="tname">{name}</div><div class="tartist">{artists}</div></div></div>
-        {album}{date}{like}
+        <div class="tmain"><img src="{img}" alt="" loading="lazy"><div class="ttext"><div class="tname">{name}</div><div class="tartist">{flag}{artists}</div></div></div>
+        {album}{date}{pop}{rate}{queue_btn}{like}
         <div class="tdur">{dur}</div>
-        <button class="tmore" data-more="{i}" title="more options for {name}">{dots}</button>
+        <button class="tmore" data-more="{i}" title="more options for {name}">{dots}</button>{remove_btn}
       </div>"#,
             playing_cls = if playing { "playing" } else { "" },
             selected_cls = if o.selected == Some(i) { " selected" } else { "" },
@@ -148,9 +205,14 @@ pub fn tracks_html(s: &State, tracks: &[Track], o: &RowOpts) -> String {
             name = esc(&t.name),
             play = icon("play"),
             img = img(&t.image),
+            flag = explicit_flag(t),
             artists = artist_links(t),
             album = if o.album { format!(r#"<div class="talbum">{album_cell}</div>"#) } else { String::new() },
             date = if o.dates { format!(r#"<div class="tdate">{}</div>"#, ago(t.added_at)) } else { String::new() },
+            pop = cell(o.pop, r#"<div class="tpop"></div>"#),
+            rate = cell(o.rate, r#"<div class="trate"></div>"#),
+            queue_btn = cell(o.queue_btn, r#"<div class="tqueue"></div>"#),
+            remove_btn = cell(o.remove_btn, r#"<div class="tremove"></div>"#),
             like = like_button(s, t, i),
             dur = fmt(t.duration_ms),
             dots = icon("dots"),
@@ -240,7 +302,7 @@ pub fn rows_html(s: &State, shown: &[Track]) -> String {
     if shown.is_empty() {
         return r#"<div class="tracks"><div class="empty small">no songs match (｡•́︿•̀｡)</div></div>"#.into();
     }
-    tracks_html(s, shown, &row_opts(&s.view, shown.len()))
+    tracks_html(s, shown, &row_opts(s, &s.view, shown.len()))
 }
 
 // ---------- pages ----------
@@ -412,6 +474,11 @@ fn library_html(s: &State) -> String {
     )
 }
 
+/// The page's "•••" button (menu::open_list_menu). One per page.
+fn list_more(what: &str, cls: &str) -> String {
+    format!(r#"<button class="icon-btn {cls}" id="list-more" title="more options for {}">{}</button>"#, esc(what), icon("dots"))
+}
+
 fn list_html(s: &State, v: &View) -> String {
     let cover = if v.kind == "liked" {
         r#"<img class="list-cover liked-cover" src="art/icons/liked-cover.png" alt="">"#.to_string()
@@ -438,7 +505,7 @@ fn list_html(s: &State, v: &View) -> String {
         if shown.is_empty() {
             r#"<div class="tracks"><div class="empty small">no songs match (｡•́︿•̀｡)</div></div>"#.to_string()
         } else {
-            tracks_html(s, &shown, &row_opts(v, shown.len()))
+            tracks_html(s, &shown, &row_opts(s, v, shown.len()))
         }
     };
     let total: f64 = tracks.iter().map(|t| t.duration_ms).sum();
@@ -446,7 +513,12 @@ fn list_html(s: &State, v: &View) -> String {
     let has_menu = ["liked", "playlist", "album", "radio"].contains(&v.kind.as_str());
     let meta_tail = if tracks.is_empty() { String::new() } else { format!(" · {} songs, {}", tracks.len(), fmt_long(total)) };
     let actions = if tracks.is_empty() {
-        String::new()
+        // an empty playlist still has its menu (rename, delete)
+        if v.kind == "playlist" && !v.loading {
+            format!(r#"<div class="list-actions">{}</div>"#, list_more(&v.title, ""))
+        } else {
+            String::new()
+        }
     } else {
         format!(
             r#"<div class="list-actions">
@@ -468,11 +540,7 @@ fn list_html(s: &State, v: &View) -> String {
             } else {
                 String::new()
             },
-            more = if has_menu {
-                format!(r#"<button class="icon-btn" id="list-more" title="more options for {}">{}</button>"#, esc(&v.title), icon("dots"))
-            } else {
-                String::new()
-            },
+            more = if has_menu { list_more(&v.title, "") } else { String::new() },
             tools = list_tools_html(v),
         )
     };
@@ -548,7 +616,7 @@ fn search_html(s: &State, v: &View) -> String {
             }
         },
     };
-    format!(r#"<div class="search-page"><div class="chips search-tabs">{tabs}</div>{body}</div>"#)
+    format!(r#"<div class="search-page"><div class="chips search-tabs">{tabs}{}</div>{body}</div>"#, list_more("these results", "tabs-more"))
 }
 
 fn recent_html(s: &State, v: &View) -> String {
@@ -563,10 +631,11 @@ fn recent_html(s: &State, v: &View) -> String {
       <div class="list-kind">history</div>
       <h1 class="list-title">Recently played</h1>
       <div class="list-meta">where you listened lately, on any device</div>
-    </div></div>
+    </div>{}</div>
     {cards}
     {}"#,
         icon("pie"),
+        list_more("your history", "head-more"),
         if tracks.is_empty() { String::new() } else { format!("{}{}", section_head("Songs you played here"), tracks_html(s, &tracks, &RowOpts::default())) }
     )
 }
@@ -588,13 +657,15 @@ pub fn queue_html(s: &State) -> (String, Vec<Track>) {
             None => esc(&t.album),
         };
         format!(
-            r#"{}<div class="tracks now-row"><div class="trow playing"><div class="tnum"><span class="n">♪</span></div>
-        <div class="tmain"><img src="{}" alt=""><div class="ttext"><div class="tname">{}</div><div class="tartist">{}</div></div></div>
+            r#"{}<div class="tracks now-row" style="--cols: {}"><div class="trow playing"><div class="tnum"><span class="n">♪</span></div>
+        <div class="tmain"><img src="{}" alt=""><div class="ttext"><div class="tname">{}</div><div class="tartist">{}{}</div></div></div>
         <div class="talbum">{album}</div>
         <div></div><div class="tdur">{}</div><div></div></div></div>"#,
             section_head("Now playing"),
+            grid_cols(&RowOpts::default()),
             img(&t.image),
             esc(&t.name),
+            explicit_flag(t),
             artist_links(t),
             fmt(t.duration_ms)
         )
@@ -603,12 +674,13 @@ pub fn queue_html(s: &State) -> (String, Vec<Track>) {
         r#"<div class="list-head"><div class="list-cover recent-art">{bookmark}</div><div>
       <div class="list-kind">queue</div><h1 class="list-title">Queue</h1>
       <div class="list-meta">{meta}</div>
-    </div></div>
+    </div>{more}</div>
     {now}
     {queued}
     {rest}
     {empty}"#,
         bookmark = icon("bookmark"),
+        more = list_more("the queue", "head-more"),
         meta = match &s.active_device_name {
             Some(n) => format!("playing on {}", esc(n)),
             None => "nothing is playing".into(),
@@ -677,6 +749,7 @@ fn artist_html(s: &State, v: &View) -> String {
     <div class="list-actions">
       {play}
       <button class="chip icon-chip follow-btn {fcls}" id="artist-follow">{ficon}{flabel}</button>
+      {more}
     </div>
     {popular}
     {albums}
@@ -699,6 +772,7 @@ fn artist_html(s: &State, v: &View) -> String {
         fcls = if following { "active" } else { "" },
         ficon = icon(if following { "following" } else { "follow" }),
         flabel = if following { "Following" } else { "Follow" },
+        more = list_more(&v.title, ""),
         popular = if v.top.is_empty() { String::new() } else { format!("{}{}", section_head("Popular"), tracks_html(s, &v.top, &RowOpts::default())) },
         albums = if v.albums.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Albums"), cards(&v.albums)) },
         singles = if v.singles.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Singles and EPs"), cards(&v.singles)) },
@@ -754,6 +828,10 @@ pub fn page_html(s: &mut State) -> String {
         "recent" => {
             let v = s.view.clone();
             recent_html(s, &v)
+        }
+        "customize" => {
+            let v = s.view.clone();
+            crate::customize::html(s, &v)
         }
         _ => String::new(),
     }

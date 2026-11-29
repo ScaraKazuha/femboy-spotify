@@ -794,6 +794,154 @@ fn autostart_set(app: AppHandle, on: bool) -> CmdResult<()> {
     if on { al.enable() } else { al.disable() }.map_err(err)
 }
 
+// ---------- the page's own store ----------
+//
+// Things the page keeps that are too big for its localStorage (the play log, custom
+// CSS, the trash bin...). Plain files in <data dir>/store, one per name; the page can
+// only name the files listed here.
+
+const KV_NAMES: [&str; 5] = ["trash", "bookmarks", "ratings", "usercss", "plays"];
+/// the play log: one line per play, added at the end and never rewritten by the page
+const KV_LOG: &str = "plays";
+const KV_MAX_VALUE: usize = 8 * 1024 * 1024;
+const KV_MAX_LINE: usize = 2048;
+/// plays kept in the log when it is tidied
+const KV_MAX_PLAYS: usize = 20_000;
+/// the log is only tidied when it is read; until then it takes lines up to this size
+const KV_MAX_LOG: u64 = 64 * 1024 * 1024;
+
+/// one at a time: a line added while the log is being tidied would be lost
+static KV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// the log is tidied on its first read in a run
+static KV_LOG_TIDY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn kv_path(name: &str) -> CmdResult<std::path::PathBuf> {
+    if !KV_NAMES.contains(&name) {
+        return Err(format!("unknown store name {name}"));
+    }
+    let file = if name == KV_LOG { format!("{name}.jsonl") } else { format!("{name}.json") };
+    Ok(auth::data_dir().join("store").join(file))
+}
+
+/// Writes the whole file through a temp file, so a crash never leaves half of it.
+fn kv_write(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
+}
+
+/// The play log without what nobody needs any more. Lines are JSON objects: a play
+/// has a field "t" (and the song's uri in "u"), a song description has "m" (its uri).
+/// Keeps the newest `max_plays` plays and, of the descriptions, the newest one per
+/// song that a kept play still points at. Anything else is dropped.
+fn compact_plays(text: &str, max_plays: usize) -> String {
+    use std::collections::{HashMap, HashSet};
+    let lines: Vec<(&str, serde_json::Value)> = text
+        .lines()
+        .filter_map(|l| Some((l, serde_json::from_str::<serde_json::Value>(l).ok().filter(|v| v.is_object())?)))
+        .collect();
+    let plays = lines.iter().filter(|(_, v)| v.get("t").is_some()).count();
+    let mut skip = plays.saturating_sub(max_plays);
+    let mut used: HashSet<&str> = HashSet::new();
+    let mut last_meta: HashMap<&str, usize> = HashMap::new();
+    let mut keep = vec![false; lines.len()];
+    for (i, (_, v)) in lines.iter().enumerate() {
+        if v.get("t").is_some() {
+            if skip > 0 {
+                skip -= 1;
+                continue;
+            }
+            keep[i] = true;
+            if let Some(u) = v["u"].as_str() {
+                used.insert(u);
+            }
+        } else if let Some(m) = v["m"].as_str() {
+            last_meta.insert(m, i);
+        }
+    }
+    for (uri, i) in last_meta {
+        keep[i] = used.contains(uri);
+    }
+    let mut out = String::with_capacity(text.len());
+    for (i, (line, _)) in lines.iter().enumerate() {
+        if keep[i] {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// What the page stored under `name` (`None`: nothing yet). The play log comes back
+/// as its lines.
+#[tauri::command(async)]
+fn kv_get(name: String) -> CmdResult<Option<String>> {
+    let path = kv_path(&name)?;
+    let _lock = KV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(err(e)),
+    };
+    if name == KV_LOG && !KV_LOG_TIDY.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let tidy = compact_plays(&text, KV_MAX_PLAYS);
+        if tidy != text {
+            // could not write it back: the page still gets the tidy lines
+            if let Err(e) = kv_write(&path, &tidy) {
+                log_line(&format!("store: could not tidy the play log: {e}"));
+            }
+            return Ok(Some(tidy));
+        }
+    }
+    Ok(Some(text))
+}
+
+/// Stores `value` under `name`; an empty value deletes the file. The play log can
+/// only be deleted here (it grows through `kv_append`).
+#[tauri::command(async)]
+fn kv_set(name: String, value: String) -> CmdResult<()> {
+    let path = kv_path(&name)?;
+    if name == KV_LOG && !value.is_empty() {
+        return Err("the play log only takes new lines".into());
+    }
+    if value.len() > KV_MAX_VALUE {
+        return Err(format!("{name} is too big to save"));
+    }
+    let _lock = KV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if value.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(err(e)),
+            _ => Ok(()),
+        };
+    }
+    kv_write(&path, &value).map_err(err)
+}
+
+/// Adds one line to the play log.
+#[tauri::command(async)]
+fn kv_append(name: String, line: String) -> CmdResult<()> {
+    use std::io::Write;
+    if name != KV_LOG {
+        return Err(format!("{name} does not take lines"));
+    }
+    if line.is_empty() || line.len() > KV_MAX_LINE || line.contains(['\n', '\r']) {
+        return Err("not a line for the play log".into());
+    }
+    let path = kv_path(&name)?;
+    let _lock = KV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(err)?;
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&path).map_err(err)?;
+    if f.metadata().map_err(err)?.len() >= KV_MAX_LOG {
+        return Err("the play log is full".into());
+    }
+    f.write_all(format!("{line}\n").as_bytes()).map_err(err)
+}
+
 /// Tells Windows which app this process is. The installer's Start-menu shortcut carries
 /// the same AppUserModelID, so the taskbar ties our window to it and shows its icon
 /// (otherwise Explorer may keep a stale blank icon for the exe path after an update).
@@ -865,6 +1013,8 @@ fn main() {
                     // first so it leaves Spotify Connect instead of lingering as a dead
                     // "active" device that swallows the next play command.
                     api.prevent_close();
+                    // the page gets a moment to save what it holds (the wait below)
+                    let _ = window.app_handle().emit_to("main", "closing", ());
                     let _ = window.hide();
                     let app = window.app_handle().clone();
                     if let Some(player) = app.get_webview_window(PLAYER) {
@@ -925,7 +1075,52 @@ fn main() {
             transfer,
             check_update,
             install_update,
+            kv_get,
+            kv_set,
+            kv_append,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start femboy spotify");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_names_are_a_fixed_list() {
+        assert!(kv_path("trash").unwrap().ends_with("store/trash.json"));
+        assert!(kv_path("plays").unwrap().ends_with("store/plays.jsonl"));
+        assert!(kv_path("x").is_err());
+        assert!(kv_path("../credentials/credentials").is_err());
+    }
+
+    #[test]
+    fn play_log_keeps_the_newest_plays_and_their_songs() {
+        let log = [
+            r#"{"m":"a","n":"old name"}"#,
+            r#"{"t":1,"u":"a","ms":1000}"#,
+            "not json",
+            r#"{"m":"b","n":"b"}"#,
+            r#"{"t":2,"u":"b","ms":1000}"#,
+            r#"{"m":"a","n":"new name"}"#,
+            r#"{"t":3,"u":"a","ms":1000}"#,
+            r#"{"m":"c","n":"never played"}"#,
+            r#"["t"]"#,
+        ]
+        .join("\n");
+        // everything fits: only the broken lines, the older description of "a" and the unused one go
+        let all = compact_plays(&log, 10);
+        assert_eq!(all.lines().count(), 5);
+        assert!(all.contains("new name") && !all.contains("old name") && !all.contains("never played"));
+        // room for two plays: the oldest one goes; "b" and "a" are still pointed at
+        let two = compact_plays(&log, 2);
+        assert_eq!(two.lines().filter(|l| l.contains("\"t\"")).count(), 2);
+        assert!(!two.contains(r#""t":1"#) && two.contains("new name") && two.contains(r#""m":"b""#));
+        // room for one: the description of "b" has nothing pointing at it any more
+        let one = compact_plays(&log, 1);
+        assert_eq!(one, format!("{}\n{}\n", r#"{"m":"a","n":"new name"}"#, r#"{"t":3,"u":"a","ms":1000}"#));
+        // a tidy log stays as it is
+        assert_eq!(compact_plays(&one, 10), one);
+    }
 }

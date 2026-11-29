@@ -4,11 +4,14 @@
 
 mod app;
 mod bridge;
+mod customize;
 mod demo;
 mod events;
+mod ext;
 mod icons;
 mod menu;
 mod motion;
+mod prefs;
 mod spot_icons;
 mod state;
 mod theme;

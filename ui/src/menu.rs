@@ -50,7 +50,8 @@ pub fn disabled(icon: &str, label: impl Into<String>) -> Item {
     Item::Entry(Entry { icon: icon.into(), label: label.into(), disabled: true, ..Default::default() })
 }
 
-fn with_on(it: Item, on: bool) -> Item {
+/// the same entry, ticked when `on`
+pub fn with_on(it: Item, on: bool) -> Item {
     match it {
         Item::Entry(mut e) => {
             e.on = on;
@@ -351,6 +352,7 @@ pub fn open_track_menu(t: Option<Track>, at: At, index: i64, owner: Option<Eleme
         None => items.push(disabled("disc", "Go to album")),
     }
     items.push(Item::Sep);
+    crate::ext::track_menu(&t, index, &mut items);
     let uri = t.uri.clone();
     items.push(sub("share", "Share", move || {
         let (link, uri) = (link.clone(), uri.clone());
@@ -363,20 +365,36 @@ pub fn open_track_menu(t: Option<Track>, at: At, index: i64, owner: Option<Eleme
     show(items, at, row);
 }
 
-/// the "•••" next to a list's play button
+/// The "•••" of a page: next to a list's or an artist's play button, in the queue and
+/// history headers, next to the search tabs. What it offers depends on the page.
 pub fn open_list_menu(btn: Element) {
-    let (v, playlist, saved_album) = st(|s| {
+    let (v, playlist, saved_album, following, queued) = st(|s| {
         let p = s.playlists.iter().find(|x| x.id == s.view.id).cloned();
-        (s.view.clone(), p, s.saved_albums.contains(&s.view.uri))
+        (s.view.clone(), p, s.saved_albums.contains(&s.view.uri), s.followed.contains(&s.view.uri), !s.queue_uris.is_empty())
     });
     let mut items = vec![];
-    if let Some(tracks) = v.tracks.clone().filter(|t| !t.is_empty()) {
+    // (the queue page's songs are in the queue already)
+    if let Some(tracks) = v.tracks.clone().filter(|t| !t.is_empty() && v.name != "queue") {
         items.push(item("queue", "Add to queue", move || app::add_all_to_queue(tracks.clone())));
-        items.push(item("shuffle", "Shuffle play", || {
-            if let Some(b) = try_el("list-shuffle") {
-                b.unchecked_into::<HtmlElement>().click();
-            }
+        if try_el("list-shuffle").is_some() {
+            items.push(item("shuffle", "Shuffle play", || {
+                if let Some(b) = try_el("list-shuffle") {
+                    b.unchecked_into::<HtmlElement>().click();
+                }
+            }));
+        }
+    }
+    if v.name == "queue" {
+        items.push(if queued { item("clear-queue", "Clear queue", app::clear_queue) } else { disabled("clear-queue", "Clear queue") });
+    }
+    if v.name == "artist" && !v.uri.is_empty() {
+        let uri = v.uri.clone();
+        let link = open_link(&v.uri);
+        items.push(Item::Sep);
+        items.push(item(if following { "following" } else { "follow" }, if following { "Unfollow" } else { "Follow" }, move || {
+            app::toggle_follow(uri.clone())
         }));
+        items.push(item("link", "Copy link to artist", move || copy(link.clone(), "artist link")));
     }
     if v.kind == "playlist" {
         match playlist {
@@ -411,6 +429,11 @@ pub fn open_list_menu(btn: Element) {
         let link = open_link(&v.uri);
         items.push(Item::Sep);
         items.push(item("link", "Copy link to album", move || copy(link.clone(), "album link")));
+    }
+    crate::ext::list_menu(&v, &mut items);
+    // a menu never starts with a line
+    if matches!(items.first(), Some(Item::Sep)) {
+        items.remove(0);
     }
     if !items.is_empty() {
         show(items, At::Under(btn), None);
@@ -472,6 +495,7 @@ pub fn open_app_menu(btn: Element) {
             vec![
                 disabled("sparkle", format!("femboy spotify v{v} ♡")),
                 Item::Sep,
+                item("cat", if crate::icons::plain() { "Customize" } else { "Customize ♡" }, app::open_customize),
                 with_on(
                     item("devices", "Start with Windows", move || {
                         spawn(async move {

@@ -81,6 +81,10 @@ pub fn set(c: &str) {
     store_set("theme", &c);
     store_set("themeTouched", &true);
     apply(true);
+    // the Customize page marks the chosen look, whichever button chose it
+    if crate::state::st(|s| s.view.name == "customize") {
+        crate::app::render();
+    }
 }
 
 /// follows Windows when the choice is "Same as Windows"

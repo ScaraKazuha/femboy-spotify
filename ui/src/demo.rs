@@ -1,13 +1,17 @@
 //! A pretend backend for the page in a plain browser (`trunk serve`, the README
 //! screenshot): demo playlists and songs, and a pretend Spotify Connect device.
-//! `?shot` starts a song, `?update` shows an update, `?noplayer` the player setup.
+//! `?shot` starts a song, `?update` shows an update, `?noplayer` the player setup,
+//! `?explicit=all` marks every song explicit (to try what skips them).
+//!
+//! It keeps its own playlists and play queue while the page is open, and the app's
+//! store (kv_*) in localStorage under "kv:<name>".
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use serde_json::{Value, json};
 
 use crate::bridge::Listener;
-use crate::util::{later, now_ms, sleep, window};
+use crate::util::{later, now_ms, sleep, store_raw, store_remove, store_set_raw, window};
 use crate::views::DJ_URI;
 
 fn search() -> String {
@@ -44,30 +48,79 @@ const PLAYLISTS: [&str; 14] = [
     "pink noise", "sleepy girl hours", "gym but cute", "night drive ✧", "hyperpop", "study ♡",
 ];
 
-const TRACKS: [(&str, &str, u32); 8] = [
-    ("MURDER EVERY 1 U KNOW!", "femtanyl, takihasdied", 101000),
-    ("strawberry milk", "pastel kid", 184000),
-    ("heart.exe", "glitchbunny", 152000),
-    ("pink sky", "lavender", 201000),
-    ("catboy summer", "meowmix", 176000),
-    ("sugar rush", "candycore", 143000),
-    ("blåhaj", "shark gang", 165000),
-    ("skirt season", "thigh highs", 199000),
+/// name, artists, length (ms), year, popularity, explicit
+const TRACKS: [(&str, &str, u32, i32, i32, bool); 8] = [
+    ("MURDER EVERY 1 U KNOW!", "femtanyl, takihasdied", 101000, 2023, 81, true),
+    ("strawberry milk", "pastel kid", 184000, 2025, 64, false),
+    ("heart.exe", "glitchbunny", 152000, 2024, 47, false),
+    ("pink sky", "lavender", 201000, 2019, 72, false),
+    ("catboy summer", "meowmix", 176000, 2022, 55, false),
+    ("sugar rush", "candycore", 143000, 2021, 38, false),
+    ("blåhaj", "shark gang", 165000, 2020, 90, false),
+    ("skirt season", "thigh highs", 199000, 2026, 23, false),
 ];
 
-fn playlists() -> Value {
+thread_local! {
+    /// the playlists, each with the uris of its songs
+    static LISTS: RefCell<Vec<(Value, Vec<String>)>> = RefCell::new(seed_lists());
+    static NEW_LISTS: Cell<u32> = const { Cell::new(0) };
+}
+
+fn seed_lists() -> Vec<(Value, Vec<String>)> {
+    let all: Vec<String> = (0..TRACKS.len()).map(|i| format!("spotify:track:t{i}")).collect();
     PLAYLISTS
         .iter()
         .enumerate()
-        .map(|(i, name)| json!({ "id": format!("pl{i}"), "name": name, "owner": "cutie", "total": 20 + i * 7, "image": cover(i, "") }))
+        .map(|(i, name)| {
+            let mut uris = all.clone();
+            if i == 2 {
+                // one playlist holds a song twice (the listing shows it once, like Spotify's does)
+                uris.push(all[1].clone());
+            }
+            (json!({ "id": format!("pl{i}"), "name": name, "owner": "cutie", "image": cover(i, "") }), uris)
+        })
         .collect()
 }
 
+fn with_lists<R>(f: impl FnOnce(&mut Vec<(Value, Vec<String>)>) -> R) -> R {
+    LISTS.with(|l| f(&mut l.borrow_mut()))
+}
+
+/// Runs `f` on the playlist `id`'s songs (nothing happens for an unknown id).
+fn edit_list(id: &str, f: impl FnOnce(&mut Value, &mut Vec<String>)) {
+    with_lists(|l| {
+        if let Some((p, uris)) = l.iter_mut().find(|(p, _)| p["id"] == id) {
+            f(p, uris);
+        }
+    });
+}
+
+fn playlists() -> Value {
+    with_lists(|l| {
+        l.iter()
+            .map(|(p, uris)| {
+                let mut p = p.clone();
+                p["total"] = json!(uris.len());
+                p
+            })
+            .collect()
+    })
+}
+
+/// The songs of a playlist. Like the app's own listing, a song that is in the
+/// playlist twice shows once. Ids the demo does not keep (Spotify's mixes) get every song.
+fn playlist_tracks(id: &str) -> Value {
+    let Some(uris) = with_lists(|l| l.iter().find(|(p, _)| p["id"] == id).map(|(_, u)| u.clone())) else { return tracks() };
+    let mut all = track_list();
+    uris.iter().filter_map(|u| all.iter().position(|t| t["uri"] == u.as_str()).map(|i| all.remove(i))).collect()
+}
+
 pub fn tracks() -> Value {
+    let all_explicit = has_flag("explicit=all");
     TRACKS
         .iter()
         .enumerate()
-        .map(|(i, (name, artists, d))| {
+        .map(|(i, (name, artists, d, year, popularity, explicit))| {
             let list: Vec<Value> = artists
                 .split(", ")
                 .map(|a| json!({ "name": a, "uri": format!("spotify:artist:{}", a.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect::<String>()) }))
@@ -76,6 +129,8 @@ pub fn tracks() -> Value {
                 "id": format!("t{i}"), "uri": format!("spotify:track:t{i}"), "name": name, "artists": artists,
                 "artist_list": list, "album": format!("cute album vol. {}", i % 3 + 1), "album_uri": format!("spotify:album:a{}", i % 3 + 1),
                 "duration_ms": d, "image": cover(i + 2, ""), "image_large": cover(i + 2, ""),
+                "explicit": *explicit || all_explicit, "popularity": popularity, "year": year,
+                "has_lyrics": true, "number": i + 1, "disc": 1,
             })
         })
         .collect()
@@ -83,6 +138,39 @@ pub fn tracks() -> Value {
 
 fn track_list() -> Vec<Value> {
     tracks().as_array().cloned().unwrap_or_default()
+}
+
+// ---------- the app's store, kept in localStorage here ----------
+
+const KV_NAMES: [&str; 5] = ["trash", "bookmarks", "ratings", "usercss", "plays"];
+
+fn kv_key(name: &str) -> Result<String, String> {
+    if KV_NAMES.contains(&name) { Ok(format!("kv:{name}")) } else { Err(format!("unknown store name {name}")) }
+}
+
+fn kv_set(name: &str, value: &str) -> Result<(), String> {
+    let key = kv_key(name)?;
+    if name == "plays" && !value.is_empty() {
+        return Err("the play log only takes new lines".into());
+    }
+    if value.is_empty() {
+        store_remove(&key);
+    } else if !store_set_raw(&key, value) {
+        return Err(format!("{name} is too big to save"));
+    }
+    Ok(())
+}
+
+fn kv_append(name: &str, line: &str) -> Result<(), String> {
+    if name != "plays" {
+        return Err(format!("{name} does not take lines"));
+    }
+    if line.is_empty() || line.len() > 2048 || line.contains(['\n', '\r']) {
+        return Err("not a line for the play log".into());
+    }
+    let key = kv_key(name)?;
+    let text = format!("{}{line}\n", store_raw(&key).unwrap_or_default());
+    if store_set_raw(&key, &text) { Ok(()) } else { Err("the play log is full".into()) }
 }
 
 fn matching(q: &str) -> Value {
@@ -96,7 +184,11 @@ fn matching(q: &str) -> Value {
 #[derive(Default)]
 struct Remote {
     active: Option<String>,
+    /// the list that plays, and where in it we are (-1: before its first song)
     uris: Vec<String>,
+    index: i64,
+    /// songs put in the queue by hand: they play before the rest of the list
+    queue: Vec<String>,
     uri: Option<String>,
     context: String,
     playing: bool,
@@ -143,13 +235,17 @@ fn state() -> Value {
         let devs = devices(&r);
         let dev_name = devs.iter().find(|d| d["active"] == true).map(|d| d["name"].clone()).unwrap_or(Value::Null);
         let dur = track_list().into_iter().find(|t| Some(t["uri"].as_str().unwrap_or("")) == r.uri.as_deref()).map(|t| t["duration_ms"].clone()).unwrap_or(json!(0));
+        // what comes next: the queue, then the rest of the list
+        let rest = r.uris.iter().skip((r.index + 1).max(0) as usize);
+        let next: Vec<&String> = r.queue.iter().chain(rest).take(50).collect();
         json!({
             "devices": devs, "active_device": r.active, "active_device_name": dev_name,
             "track_uri": if r.active.is_some() { json!(r.uri) } else { Value::Null },
             "context_uri": r.context, "playing": r.playing && r.active.is_some(), "buffering": false,
             "position_ms": pos(&r).round(), "duration_ms": dur,
             "shuffle": r.shuffle, "repeat_context": r.repeat_context, "repeat_track": r.repeat_track,
-            "volume": if r.active.is_some() { json!(r.volume) } else { Value::Null }, "next_uris": [],
+            "volume": if r.active.is_some() { json!(r.volume) } else { Value::Null },
+            "queue_uris": r.queue, "next_uris": next,
         })
     })
 }
@@ -174,7 +270,57 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
         }
         "me" => json!({ "name": "cutie", "avatar": cover(4, "") }),
         "playlists" => playlists(),
-        "liked" | "recent" | "playlist_tracks" => tracks(),
+        "liked" | "recent" => tracks(),
+        "playlist_tracks" => playlist_tracks(&s("id")),
+        "playlist_create" => {
+            let n = NEW_LISTS.with(|c| c.replace(c.get() + 1)) + 1;
+            let id = format!("new{n}");
+            with_lists(|l| l.insert(0, (json!({ "id": id, "name": s("name"), "owner": "you", "editable": true }), vec![])));
+            json!(id)
+        }
+        "playlist_rename" => {
+            edit_list(&s("playlist"), |p, _| p["name"] = json!(s("name")));
+            Value::Null
+        }
+        "playlist_unfollow" => {
+            with_lists(|l| l.retain(|(p, _)| p["id"] != s("playlist").as_str()));
+            Value::Null
+        }
+        "playlist_add" => {
+            edit_list(&s("playlist"), |_, uris| uris.push(s("uri")));
+            Value::Null
+        }
+        "playlist_remove" => {
+            edit_list(&s("playlist"), |_, uris| uris.retain(|u| *u != s("uri")));
+            Value::Null
+        }
+        "kv_get" => store_raw(&kv_key(&s("name"))?).map(Value::String).unwrap_or(Value::Null),
+        "kv_set" => {
+            kv_set(&s("name"), &s("value"))?;
+            Value::Null
+        }
+        "kv_append" => {
+            kv_append(&s("name"), &s("line"))?;
+            Value::Null
+        }
+        "add_to_queue" => {
+            let ok = with_remote(|r| {
+                if r.active.is_some() {
+                    r.queue.push(s("uri"));
+                }
+                r.active.is_some()
+            });
+            if !ok {
+                return Err(crate::app::NO_DEVICE.into());
+            }
+            emit_state();
+            Value::Null
+        }
+        "clear_queue" => {
+            with_remote(|r| r.queue.clear());
+            emit_state();
+            Value::Null
+        }
         "search" => matching(&s("q")),
         "lyrics" => json!([
             { "start_ms": 0, "words": "this is a demo, no real lyrics here" },
@@ -202,7 +348,6 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
         }
         "local_spotify" => json!({ "name": "DEMO-PC", "running": false }),
         "autostart_get" => json!(true),
-        "playlist_create" => json!("pl0"),
         "collection_set" => json!([]),
         "tracks_info" => {
             let want: Vec<String> = a["uris"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
@@ -238,6 +383,7 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
                 r.active = a["device"].as_str().map(String::from).or(r.active.clone()).or(Some("laptop".into()));
                 r.context = DJ_URI.into();
                 r.uris = track_list().iter().map(|t| t["uri"].as_str().unwrap_or("").to_string()).collect();
+                r.index = -1;
                 r.uri = Some("spotify:media:0000000000000000000000".into());
                 r.playing = true;
                 r.pos = 0.0;
@@ -249,7 +395,10 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
                 emit_state();
             });
             later(5000, || {
-                with_remote(|r| r.uri = Some("spotify:track:t3".into()));
+                with_remote(|r| {
+                    r.uri = Some("spotify:track:t3".into());
+                    r.index = 3;
+                });
                 emit_state();
             });
             Value::Null
@@ -263,7 +412,8 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
                 r.active = a["device"].as_str().map(String::from).or(r.active.clone()).or(Some("laptop".into()));
                 r.uris = a["uris"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default();
                 r.context = String::new();
-                r.uri = r.uris.get(a["index"].as_u64().unwrap_or(0) as usize).cloned();
+                r.index = a["index"].as_i64().unwrap_or(0);
+                r.uri = r.uris.get(r.index as usize).cloned();
                 r.playing = true;
                 r.pos = 0.0;
                 r.at = now_ms();
@@ -282,11 +432,16 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
                 match action.as_str() {
                     "pause" => r.playing = false,
                     "resume" => r.playing = true,
+                    // queued songs go first; the list keeps its place meanwhile
+                    "skip_next" if !r.queue.is_empty() => {
+                        r.uri = Some(r.queue.remove(0));
+                        r.pos = 0.0;
+                    }
                     "skip_next" | "skip_prev" if !r.uris.is_empty() => {
                         let n = r.uris.len() as i64;
-                        let cur = r.uri.as_ref().and_then(|u| r.uris.iter().position(|x| x == u)).map(|i| i as i64).unwrap_or(-1);
-                        let i = cur + if action == "skip_next" { 1 } else { -1 };
-                        r.uri = Some(r.uris[(((i % n) + n) % n) as usize].clone());
+                        let i = r.index + if action == "skip_next" { 1 } else { -1 };
+                        r.index = ((i % n) + n) % n;
+                        r.uri = Some(r.uris[r.index as usize].clone());
                         r.pos = 0.0;
                     }
                     _ => {}

@@ -11,7 +11,7 @@ use crate::util::{now_ms, store_get};
 #[derive(Clone, Default)]
 pub struct View {
     pub seq: u64,
-    /// home | library | list | artist | search | recent | queue | lyrics
+    /// home | library | list | artist | search | recent | queue | lyrics | customize
     pub name: String,
     /// list kinds: liked | playlist | album | radio | search
     pub kind: String,
@@ -117,6 +117,13 @@ pub struct State {
     pub pending_banner: Option<String>,
     pub search_seq: u64,
     pub radio_seq: u64,
+    // customization
+    /// ids of the extensions that are on (see ext.rs)
+    pub ext: HashSet<String>,
+    /// started with ?safe or Ctrl+Shift+U: custom CSS, snippets and custom palettes stay off
+    pub safe_mode: bool,
+    /// the song Spotify last confirmed as playing (the one on screen may be a click ahead)
+    pub confirmed_uri: String,
 }
 
 impl State {
@@ -172,6 +179,9 @@ impl State {
             pending_banner: None,
             search_seq: 0,
             radio_seq: 0,
+            ext: crate::ext::load(),
+            safe_mode: crate::customize::safe_in_url() || store_get("safeMode", false),
+            confirmed_uri: String::new(),
         }
     }
 

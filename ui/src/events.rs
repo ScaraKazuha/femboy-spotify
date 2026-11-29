@@ -6,8 +6,9 @@ use gloo_timers::callback::Timeout;
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{Element, Event, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
-use crate::app::{self, *};
+use crate::app::*;
 use crate::bridge::{self, invoke_unit, listen};
+use crate::customize;
 use crate::menu::{self, At};
 use crate::state::st;
 use crate::types::RemoteState;
@@ -99,7 +100,13 @@ fn bind_bars() {
 const CLICKABLE: &str = "[data-artist],[data-album],[data-like],[data-more],[data-play],[data-card],[data-tab],[data-filter],[data-open],[data-playlist],[data-index],[data-line],#hero-play,#hero-edit,#list-play,#list-shuffle,#list-more,#list-sort,#album-save,#artist-follow,#queue-clear,#create-playlist,.list-find";
 
 fn main_click(e: Event) {
-    let Some(el) = event_element(&e).and_then(|t| closest(&t, CLICKABLE)) else { return };
+    let Some(target) = event_element(&e) else { return };
+    // a [data-cz] control has its own listener (bind_customize); inside a song row
+    // it must not select the row as well
+    if closest(&target, "[data-cz]").is_some() {
+        return;
+    }
+    let Some(el) = closest(&target, CLICKABLE) else { return };
     let id = el.id();
     let has = |n: &str| el.has_attribute(n);
     let val = |n: &str| attr(&el, n).unwrap_or_default();
@@ -126,7 +133,14 @@ fn main_click(e: Event) {
         return open_card(val("data-card"));
     }
     if !val("data-tab").is_empty() {
-        st(|s| s.view.tab = val("data-tab"));
+        let tab = val("data-tab");
+        let customize = st(|s| {
+            s.view.tab = tab.clone();
+            s.view.name == "customize"
+        });
+        if customize {
+            store_set("customizeTab", &tab);
+        }
         return render();
     }
     match id.as_str() {
@@ -182,7 +196,11 @@ fn main_click(e: Event) {
         return;
     }
     match id.as_str() {
-        "hero-edit" => open_customize(),
+        "hero-edit" => {
+            // the banner's controls are on the Themes tab
+            store_set("customizeTab", &"themes");
+            open_customize();
+        }
         "hero-play" => play_featured(),
         "list-play" | "list-shuffle" => {
             let (n, shuffle_now) = st(|s| (s.view_tracks().len(), s.shuffle));
@@ -448,22 +466,29 @@ fn bind_chrome() {
         }
     });
 
-    // customize banner
-    on(&el("customize"), "click", |e| {
-        if event_element(&e).is_some_and(|t| t.id() == "customize") {
-            add_class(&el("customize"), "hidden");
+    click("btn-login", |_| login());
+}
+
+// ---------- Customize controls (data-cz="action:arg"), wherever they are drawn ----------
+
+fn bind_customize() {
+    let doc = document();
+    on(&doc, "click", |e| {
+        let Some(el) = event_element(&e).and_then(|t| closest(&t, "[data-cz]")) else { return };
+        let cz = attr(&el, "data-cz").unwrap_or_default();
+        let (action, arg) = cz.split_once(':').unwrap_or((cz.as_str(), ""));
+        customize::click(action, arg, &el);
+    });
+    on(&doc, "change", |e| {
+        if let Some(el) = event_element(&e) {
+            customize::changed(&el);
         }
     });
-    on(&el("banner-file"), "change", |_| {
-        let Some(file) = input("banner-file").files().and_then(|f| f.get(0)) else { return };
-        spawn(async move {
-            let b = app::downscale(file, 1800.0).await;
-            st(|s| s.pending_banner = b);
-        });
+    on(&doc, "input", |e| {
+        if let Some(el) = event_element(&e) {
+            customize::input(&el);
+        }
     });
-    click("banner-reset", |_| reset_banner());
-    click("banner-save", |_| save_banner());
-    click("btn-login", |_| login());
 }
 
 // ---------- keyboard and mouse side buttons ----------
@@ -471,6 +496,12 @@ fn bind_chrome() {
 fn bind_keys() {
     on(&document(), "keydown", |e| {
         let k: &KeyboardEvent = e.unchecked_ref();
+        // safe mode on / off: works while typing too, and by the key's place on the
+        // keyboard (.code), so it is the same key on a Russian layout
+        if k.ctrl_key() && k.shift_key() && k.code() == "KeyU" {
+            e.prevent_default();
+            return customize::toggle_safe_mode();
+        }
         if event_element(&e).is_some_and(|t| t.tag_name() == "INPUT") {
             return;
         }
@@ -540,6 +571,7 @@ pub fn setup() {
     bind_bars();
     bind_main();
     bind_chrome();
+    bind_customize();
     bind_keys();
     bind_app_events();
 }
