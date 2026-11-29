@@ -12,6 +12,7 @@ mod customize;
 mod demo;
 mod events;
 mod ext;
+mod fad;
 mod hints;
 mod icons;
 mod keys;
@@ -56,6 +57,9 @@ fn main() {
     let _ = window().add_event_listener_with_callback("resize", resize.as_ref().unchecked_ref());
     resize.forget();
 
+    // the window is the usual one at every start (never the mini player it may
+    // have been when the page was loaded again)
+    app::start_window_mode();
     // the sidebar's buttons in the user's order, and the side panel as it was left
     app::render_sidebar();
     app::restore_np_panel();

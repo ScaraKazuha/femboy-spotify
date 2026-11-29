@@ -93,6 +93,10 @@ fn listen(on: bool) {
 /// F: shows the tags (does nothing but say so while the extension is off).
 pub fn start() {
     clear();
+    // (the buttons the tags are for are behind the full view while it is open)
+    if crate::fad::is_open() {
+        return;
+    }
     if !crate::ext::on("hint-keys") {
         return toast("hint keys are switched off: their switch is on the Extensions tab, under Labs");
     }

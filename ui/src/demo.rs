@@ -365,6 +365,9 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
             }
         }
         "reveal_log" => Value::Null,
+        // (a browser tab is not resized: the page shows the mini player or the
+        // lyrics strip in the tab as it is)
+        "window_mode" => Value::Null,
         "add_to_queue" => {
             let ok = with_remote(|r| {
                 if r.active.is_some() {

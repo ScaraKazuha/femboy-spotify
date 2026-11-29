@@ -330,6 +330,17 @@ pub struct State {
     /// a bookmarked moment was opened: (the song's uri, where to seek once Spotify
     /// plays it, when it was asked). Let go after use, or after 10 seconds.
     pub pending_seek: Option<(String, f64, f64)>,
+    // the big views and the window's modes (see fad.rs, and "window modes" in app.rs)
+    /// the full view (the now-playing display over the whole window) is open
+    pub fad_open: bool,
+    /// what the full view shows (the store key "fad", kept here so a tick never
+    /// reads the store)
+    pub fad: crate::fad::FadCfg,
+    /// how the window is used: normal | mini (the mini player) | lyrics (the pop-up
+    /// lyrics strip). Also `data-mode` on <html> while it is not normal.
+    pub win_mode: String,
+    /// the song that comes next, as the "next up" blocks last looked it up ("": none)
+    pub next_up: String,
 }
 
 impl State {
@@ -405,6 +416,10 @@ impl State {
             loop_b: None,
             bookmarks: vec![],
             pending_seek: None,
+            fad_open: false,
+            fad: crate::fad::FadCfg::load(),
+            win_mode: "normal".into(),
+            next_up: String::new(),
         }
     }
 
@@ -513,6 +528,23 @@ impl State {
     pub fn set_pos(&mut self, ms: f64) {
         self.pos = ms;
         self.pos_at = now_ms();
+    }
+
+    /// The window is the mini player or the lyrics strip: only the strip is on screen.
+    pub fn small(&self) -> bool {
+        self.win_mode != "normal"
+    }
+
+    /// Nobody sees the main panel and the side panel: the full view lies over them,
+    /// or the window is a strip.
+    pub fn covered(&self) -> bool {
+        self.fad_open || self.small()
+    }
+
+    /// The song that comes next: the first one queued by hand, else the first one
+    /// of what Spotify says follows.
+    pub fn next_uri(&self) -> Option<&String> {
+        self.queue_uris.first().or_else(|| self.next_uris.first())
     }
 }
 

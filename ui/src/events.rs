@@ -462,13 +462,24 @@ fn bind_chrome() {
             }
         });
     });
-    click("btn-mini", |_| html_el("btn-np").click());
-    click("btn-full", |_| {
-        spawn(async {
-            if !bridge::toggle_fullscreen().await {
-                toast("fullscreen works in the app ♡");
-            }
-        })
+    // the mini player: the window becomes a small strip that stays on top
+    click("btn-mini", |_| toggle_window_mode("mini"));
+    click("mode-restore", |_| set_window_mode("normal"));
+    click("mode-close", |_| if bridge::has_window() { bridge::window_call("close") } else { toast("bye bye~ ♡") });
+    // the full view: what plays, over the whole window (fad.rs). Its own buttons
+    // are data-cz controls; a double click beside them closes it (not one on a
+    // button: two quick presses of "next" are two skips)
+    click("btn-full", |_| crate::fad::open_or_close());
+    on(&el("fad"), "dblclick", |e| {
+        if event_element(&e).is_some_and(|t| closest(&t, "button").is_none()) {
+            crate::fad::close();
+        }
+    });
+    // the side panel's "next up" (shown while the lyrics card has nothing to show)
+    click("next-up", |_| {
+        if st(|s| s.view.name != "queue") {
+            open_queue();
+        }
     });
     click("win-min", |_| bridge::window_call("minimize"));
     click("win-max", |_| bridge::window_call("toggleMaximize"));
@@ -786,6 +797,8 @@ fn bind_app_events() {
     listen_as("remote", apply_remote);
     listen_as("home", set_home);
     listen("player", |_| on_player_ready());
+    // the window was maximized, restored or made a strip
+    listen("window", on_window);
     listen("update-progress", |v| {
         let done = v[0].as_f64().unwrap_or(0.0);
         let total = v[1].as_f64().unwrap_or(0.0);

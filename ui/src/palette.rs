@@ -229,6 +229,11 @@ pub fn open() {
     if is_open() {
         return close();
     }
+    // (the mini player and the lyrics strip have no room for it: it would be open
+    // without being seen, and keep the keys to itself)
+    if st(|s| s.small()) {
+        return;
+    }
     let list = entries();
     ENTRIES.with(|e| *e.borrow_mut() = list);
     let before = document().active_element().and_then(|a| a.dyn_into::<HtmlElement>().ok());

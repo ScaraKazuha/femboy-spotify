@@ -123,16 +123,23 @@ pub fn window_call(method: &str) {
     }
 }
 
-pub async fn toggle_fullscreen() -> bool {
+/// Does the window fill the whole screen now? (Never in the demo: a browser tab is
+/// not the app's window.)
+pub async fn is_fullscreen() -> bool {
     let Some(w) = app_window() else { return false };
-    let is = match js_call(&w, "isFullscreen", &[]) {
+    match js_call(&w, "isFullscreen", &[]) {
         Ok(p) => JsFuture::from(js_sys::Promise::from(p)).await.ok().and_then(|v| v.as_bool()).unwrap_or(false),
         Err(_) => false,
-    };
-    if let Ok(p) = js_call(&w, "setFullscreen", &[JsValue::from_bool(!is)]) {
+    }
+}
+
+/// Makes the window fill the whole screen, or ends that. It is told which of the
+/// two: flipping whatever it is now could leave the wrong one.
+pub async fn set_fullscreen(on: bool) {
+    let Some(w) = app_window() else { return };
+    if let Ok(p) = js_call(&w, "setFullscreen", &[JsValue::from_bool(on)]) {
         let _ = JsFuture::from(js_sys::Promise::from(p)).await;
     }
-    true
 }
 
 pub fn has_window() -> bool {

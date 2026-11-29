@@ -17,6 +17,12 @@ pub const NO_DEVICE: &str = "no-spotify-device";
 // ---------- pages ----------
 
 pub fn render() {
+    // nobody sees the main panel while the full view lies over it, or while the
+    // window is a strip: it is drawn once when it is uncovered (fad::close,
+    // set_window_mode)
+    if st(|s| s.covered()) {
+        return;
+    }
     let name = st(|s| {
         // rearranging the home page ends when another page is opened
         if s.view.name != "home" {
@@ -51,6 +57,8 @@ pub fn render() {
 
 /// A new page opens at the top; the page being left remembers where it was scrolled.
 pub fn go(view: View, push: bool) {
+    // (a page that is asked for is meant to be seen: by a key, or from the palette)
+    crate::fad::make_way();
     let top = main_el().scroll_top() as f64;
     st(|s| {
         if push {
@@ -81,6 +89,9 @@ fn render_at(scroll: f64) {
 }
 
 pub fn go_back() {
+    // (the same for the page before; with none to go back to, the page that is
+    // there is drawn)
+    crate::fad::close();
     let top = main_el().scroll_top() as f64;
     let scroll = st(|s| {
         let prev = s.back.pop()?;
@@ -96,6 +107,7 @@ pub fn go_back() {
 }
 
 pub fn go_forward() {
+    crate::fad::close();
     let top = main_el().scroll_top() as f64;
     let scroll = st(|s| {
         let next = s.forward.pop()?;
@@ -424,6 +436,138 @@ pub fn set_np_remember(on: bool) {
     }
 }
 
+// ---------- window modes: the mini player and the pop-up lyrics strip ----------
+// Both are the app's one window made small and kept on top of the others (the
+// sizing is done by the app's side: `window_mode` in src/main.rs), with `data-mode`
+// on <html> telling style.css to show only the strip. Not a second window: each
+// one costs 60-100 MB.
+
+/// Makes the window the mini player ("mini"), the lyrics strip ("lyrics") or the
+/// usual window again ("normal").
+pub fn set_window_mode(mode: &str) {
+    let mode: &'static str = match mode {
+        "mini" => "mini",
+        "lyrics" => "lyrics",
+        _ => "normal",
+    };
+    let Some(from) = st(|s| (s.win_mode != mode).then(|| s.win_mode.clone())) else { return };
+    // one change at a time: a second one asked for before the app's side answered
+    // the first could be carried out before it, and the window and the page would
+    // end up in different modes (the key is simply pressed again)
+    if MODE_CHANGING.with(|c| c.replace(true)) {
+        return;
+    }
+    if mode == "normal" {
+        // the window first, then the page: the strip stretched over the big window
+        // for a moment looks better than the whole page squeezed into the small one
+        spawn(async move {
+            if let Err(e) = invoke_unit("window_mode", json!({ "mode": mode })).await {
+                toast(format!("couldn't bring the window back: {e}"));
+            }
+            show_window_mode(mode);
+            MODE_CHANGING.with(|c| c.set(false));
+        });
+        return;
+    }
+    // what is open in the full window has no room in a strip. The full view gives
+    // the window back as it found it, before the window is made small
+    let mut fullscreen_was = None;
+    if from == "normal" {
+        crate::menu::close();
+        crate::hints::clear();
+        crate::palette::close();
+        crate::keys::close_cheats();
+        toggle_devices(Some(false));
+        fullscreen_was = crate::fad::close_for_window();
+    }
+    show_window_mode(mode);
+    spawn(async move {
+        if let Some(was) = fullscreen_was {
+            crate::bridge::set_fullscreen(was).await;
+        }
+        if let Err(e) = invoke_unit("window_mode", json!({ "mode": mode })).await {
+            toast(format!("couldn't make the window small: {e}"));
+            // (however far the window got: it is the usual one again, as the page is)
+            let _ = invoke_unit("window_mode", json!({ "mode": "normal" })).await;
+            show_window_mode("normal");
+        }
+        MODE_CHANGING.with(|c| c.set(false));
+    });
+}
+
+thread_local! {
+    /// the app's side is changing the window's mode and has not answered yet
+    static MODE_CHANGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The mini-player button and the "pop-up lyrics" ones: into `mode`, or back to
+/// the usual window when the window is in that mode already.
+pub fn toggle_window_mode(mode: &str) {
+    let now = st(|s| s.win_mode.clone());
+    set_window_mode(if now == mode { "normal" } else { mode });
+}
+
+/// A dialog that has to be seen brings the usual window back: a strip shows none.
+fn leave_small_mode() {
+    if st(|s| s.small()) {
+        set_window_mode("normal");
+    }
+}
+
+/// The page's part of a window mode: remembered, written on <html> for style.css,
+/// and what the mode shows (or what was not drawn during it) is drawn.
+fn show_window_mode(mode: &'static str) {
+    st(|s| {
+        s.win_mode = mode.into();
+        // (the strip's line is found at once, not only when the next one starts)
+        s.last_line = -1;
+    });
+    let small = mode != "normal";
+    // (the strip is dragged by its cover: the picture and what is around it)
+    let cover = el("np-cover");
+    if let Some(root) = document().document_element() {
+        if small {
+            let _ = root.set_attribute("data-mode", mode);
+            let _ = cover.set_attribute("data-tauri-drag-region", "deep");
+        } else {
+            let _ = root.remove_attribute("data-mode");
+            let _ = cover.remove_attribute("data-tauri-drag-region");
+        }
+    }
+    // (nothing of the page that moves is on screen in a strip)
+    crate::motion::set_strip(small);
+    if !small {
+        // the page and the side panel were not drawn while only the strip was shown
+        render();
+        refresh_next_up();
+    }
+    resync_lyrics();
+}
+
+/// At start the window is always the usual one: a page that was loaded again
+/// while the window was a strip (a restored backup, safe mode) gets it back.
+pub fn start_window_mode() {
+    if crate::bridge::is_demo() {
+        return;
+    }
+    spawn(async {
+        let _ = invoke_unit("window_mode", json!({ "mode": "normal" })).await;
+    });
+}
+
+/// The app's side says how the window stands (maximized, fullscreen, its mode):
+/// the maximize button shows what a press of it does now.
+pub fn on_window(v: serde_json::Value) {
+    let maximized = v["maximized"].as_bool().unwrap_or(false);
+    let name = if maximized { "restore" } else { "maximize" };
+    let b = el("win-max");
+    if attr(&b, "data-icon").as_deref() == Some(name) {
+        return;
+    }
+    set_icon(&b, name);
+    let _ = b.set_attribute("title", name);
+}
+
 /// Draws the sidebar's buttons that the Layout tab can reorder and hide (library,
 /// create, liked songs, queue, recently played and the pages of pages.rs) into
 /// `#side-nav`. Called at start, when that list changes and when an extension that
@@ -523,18 +667,25 @@ fn set_cover(id: &str, url: Option<&str>) {
 
 /// The liked mark of the song that plays (in the player bar and the side panel).
 fn render_now_saved() {
-    let saved = st(|s| s.now.as_ref().is_some_and(|t| s.saved.contains(&t.id)));
+    let (saved, fad) = st(|s| (s.now.as_ref().is_some_and(|t| s.saved.contains(&t.id)), s.fad_open));
     for id in ["right-add", "np-add"] {
         let b = el(id);
         set_icon(&b, if saved { "check-circle" } else { "plus-circle" });
         toggle(&b, "saved", saved);
+    }
+    if fad {
+        crate::fad::draw_saved(saved);
     }
 }
 
 /// Draws what plays: covers, names, the liked mark, and which row is the playing one.
 /// (The lyrics card is not drawn here: only a new song or its lyrics change it.)
 pub fn render_now() {
-    let t = st(|s| s.now.clone());
+    let (t, fad) = st(|s| (s.now.clone(), s.fad_open));
+    // (the full view shows the same song, while it is open)
+    if fad {
+        crate::fad::draw_now(t.as_ref());
+    }
     set_cover("right-cover", t.as_ref().and_then(|t| t.image_large.as_deref().or(t.image.as_deref())));
     set_cover("np-cover", t.as_ref().and_then(|t| t.image.as_deref()));
     set_text(&el("right-name"), t.as_ref().map(|t| t.name.as_str()).unwrap_or("nothing yet~"));
@@ -573,9 +724,12 @@ pub fn render_now() {
 }
 
 pub fn render_play_state() {
-    let (playing, buffering, dj, shuffle, repeat, muted, volume) =
-        st(|s| (s.playing, s.buffering, s.dj_on, s.shuffle, s.repeat.clone(), s.muted, s.volume));
+    let (playing, buffering, dj, shuffle, repeat, muted, volume, fad) =
+        st(|s| (s.playing, s.buffering, s.dj_on, s.shuffle, s.repeat.clone(), s.muted, s.volume, s.fad_open));
     set_icon(&el("btn-play"), if playing { "pause" } else { "play" });
+    if fad {
+        crate::fad::draw_play(playing);
+    }
     let panel = el("btn-panel");
     toggle(&panel, "vibing", playing && !buffering);
     toggle(&panel, "dj", dj);
@@ -612,7 +766,11 @@ pub fn tick() {
     if document().hidden() {
         return; // minimized: nothing to draw
     }
-    let (pos, dur, drag, sleep) = st(|s| (s.position(), s.duration(), s.seek_drag, sleep_left(s)));
+    let (pos, dur, drag, sleep, fad) = st(|s| (s.position(), s.duration(), s.seek_drag, sleep_left(s), s.fad_open));
+    // the full view has a bar and a clock of its own
+    if fad {
+        crate::fad::tick(pos, dur);
+    }
     // the sleep timer counts down next to the song's own time
     if SLEEP_LAST.with(|l| *l.borrow() != sleep) {
         let chip = el("sleep-left");
@@ -1082,7 +1240,7 @@ fn on_remote_track(uri: String) {
 }
 
 pub fn apply_remote(r: RemoteState) {
-    let (queue_changed, on_queue, new_track) = st(|s| {
+    let (queue_changed, on_queue, new_track, next_changed) = st(|s| {
         s.devices = r.devices.clone();
         // the queue screen follows what Spotify says comes next
         let key = format!("{:?}|{:?}", r.queue_uris, r.next_uris);
@@ -1090,6 +1248,8 @@ pub fn apply_remote(r: RemoteState) {
         s.next_uris = r.next_uris.clone();
         let queue_changed = key != s.queue_key;
         s.queue_key = key;
+        // (so do the "next up" blocks, which only show the first of them)
+        let next_changed = s.next_uri().map(String::as_str).unwrap_or("") != s.next_up;
         s.dj_on = r.active_device.is_some() && r.context_uri == DJ_URI;
         // (the list the music plays from, also when it was started on another device)
         s.remote_ctx = r.context_uri.clone();
@@ -1105,10 +1265,13 @@ pub fn apply_remote(r: RemoteState) {
         s.shuffle = r.shuffle;
         s.repeat = if r.repeat_track { "one" } else if r.repeat_context { "all" } else { "off" }.into();
         let new_track = r.track_uri.clone().filter(|u| s.now.as_ref().map(|n| &n.uri != u).unwrap_or(true));
-        (queue_changed, s.view.name == "queue", new_track)
+        (queue_changed, s.view.name == "queue", new_track, next_changed)
     });
     if queue_changed && on_queue {
         spawn(refresh_queue());
+    }
+    if next_changed {
+        refresh_next_up();
     }
     if let Some(v) = r.volume {
         let take = st(|s| !s.muted && now_ms() - s.vol_touched > 1500.0) && !has_class(&el("vol-bar"), "drag");
@@ -1154,7 +1317,11 @@ fn kind_icon(kind: &str) -> &'static str {
 }
 
 pub fn render_device_info() {
-    let (name, dj, ctx) = st(|s| (s.active_device_name.clone(), s.dj_on, s.context.clone()));
+    let (name, dj, ctx, elsewhere) = st(|s| {
+        // (music that plays on a device that is not this app's own player)
+        let elsewhere = s.playing && s.active_device.is_some() && !on_builtin(s);
+        (s.active_device_name.clone(), s.dj_on, s.context.clone(), elsewhere)
+    });
     let what = if dj { "DJ X" } else { "Now playing" };
     let title = match &name {
         Some(n) => format!("{what} • on {n}"),
@@ -1162,8 +1329,10 @@ pub fn render_device_info() {
         None => what.into(),
     };
     set_text(&el("right-title"), &title);
+    // the button is "on" (its dot) only while the music plays somewhere else, or
+    // while its pop-up is open: playing right here is the usual case, not a mode
     let b = el("btn-devices");
-    toggle(&b, "active", name.is_some());
+    toggle(&b, "active", elsewhere || !has_class(&el("devices-pop"), "hidden"));
     let _ = b.set_attribute("title", &name.map(|n| format!("playing on {n}")).unwrap_or_else(|| "devices".into()));
 }
 
@@ -1197,10 +1366,16 @@ pub fn render_devices() {
 pub fn toggle_devices(force: Option<bool>) {
     let pop = el("devices-pop");
     let show = force.unwrap_or_else(|| has_class(&pop, "hidden"));
+    // (a click anywhere closes it: nothing is done while it is closed already)
+    if show == !has_class(&pop, "hidden") {
+        return;
+    }
     toggle(&pop, "hidden", !show);
     if show {
         render_devices();
     }
+    // (the button's dot is on while the pop-up is open)
+    render_device_info();
 }
 
 pub fn pick_device_from_list(id: String) {
@@ -1237,6 +1412,7 @@ pub fn show_no_device() {
 }
 
 fn show_player_setup() {
+    leave_small_mode();
     remove_class(&el("nodevice"), "hidden");
 }
 
@@ -1500,6 +1676,11 @@ fn draw_rows_as_set() -> bool {
 /// keep 2000+ pictures in memory). Called after drawing and while scrolling: moves
 /// the drawn part along when the screen gets near its edge.
 pub fn fix_list_window() {
+    // (a strip shows no list: there is nothing to measure, and every resize of the
+    // strip would draw the hidden list's first rows; it is drawn when the page is back)
+    if st(|s| s.small()) {
+        return;
+    }
     let main = main_el();
     let Some(top) = query(&main, ".tracks .trow-pad.top") else { return };
     // a row's height: from the first drawn row to the one after it (two elements are
@@ -1553,6 +1734,8 @@ fn shows_context(v: &View, ctx: &str) -> bool {
 /// T, or a click on "Now playing" above the big cover: opens the list the music
 /// plays from, scrolled to the song that plays.
 pub fn jump_to_playing() {
+    // (the list is behind the full view: the view makes way for it)
+    crate::fad::close();
     let found = st(|s| {
         let uri = s.now.as_ref()?.uri.clone();
         // The list the music was started from here is the one while the song that
@@ -1833,6 +2016,77 @@ pub fn clear_queue() {
             Err(e) => handle_remote_error(&e),
         }
     });
+}
+
+// ---------- next up ----------
+// The song that comes next is shown in two places: in the full view, and in the
+// side panel while its lyrics card has nothing to show.
+
+/// Has the side panel's lyrics card nothing to show (nothing plays, or the song is
+/// known to have no lyrics)? Not while they are still being asked for: the card
+/// would shrink and grow again with every song.
+fn lyrics_card_empty(s: &State) -> bool {
+    match &s.now {
+        Some(t) => s.lyrics.is_none() && s.lyrics_for.as_deref() == Some(t.id.as_str()),
+        None => true,
+    }
+}
+
+/// Which of the two places show the song that comes next right now: (the full
+/// view, the side panel).
+fn next_up_places(s: &State) -> (bool, bool) {
+    (s.fad_open && s.fad.next, !s.covered() && lyrics_card_empty(s))
+}
+
+/// Draws the "next up" blocks again: called when the first song of what follows
+/// changes (apply_remote) and when one of the two places comes or goes. A song that
+/// is not known (DJ X, a radio, music started elsewhere, a thinned-out cache) is
+/// asked from Spotify first, the way the queue page does. While neither place shows
+/// it nothing is asked.
+pub fn refresh_next_up() {
+    let (uri, known) = st(|s| {
+        s.next_up = s.next_uri().cloned().unwrap_or_default();
+        let (fad, side) = next_up_places(s);
+        let uri = if fad || side { s.next_uri().cloned() } else { None };
+        let known = uri.as_ref().and_then(|u| s.cache.get(u).cloned());
+        (uri, known)
+    });
+    draw_next_up(known.as_ref());
+    let Some(uri) = uri.filter(|_| known.is_none()) else { return };
+    spawn(async move {
+        let Ok(list) = invoke::<Vec<TrackItem>>("tracks_info", json!({ "uris": [uri.clone()] })).await else { return };
+        // (it may not be what comes next any more: then the newer look draws)
+        let found = st(|s| {
+            s.cache_tracks(&list);
+            if s.next_uri() == Some(&uri) { s.cache.get(&uri).cloned() } else { None }
+        });
+        if let Some(t) = found {
+            draw_next_up(Some(&t));
+        }
+    });
+}
+
+/// Shows `t` as the song that comes next where it is shown now (`None`: nothing
+/// is known to follow), and hides the block where it is not.
+fn draw_next_up(t: Option<&TrackItem>) {
+    let (fad_open, (fad, side)) = st(|s| (s.fad_open, next_up_places(s)));
+    if fad_open {
+        crate::fad::draw_next(t.filter(|_| fad));
+    }
+    let block = el("next-up");
+    let Some(t) = t.filter(|_| side) else { return add_class(&block, "hidden") };
+    remove_class(&block, "hidden");
+    // (the same song again: its picture is not put in a second time)
+    if attr(&block, "data-uri").as_deref() == Some(t.uri.as_str()) {
+        return;
+    }
+    let _ = block.set_attribute("data-uri", &t.uri);
+    block.set_inner_html(&format!(
+        r#"<img src="{}" alt="" draggable="false"><span class="next-up-text"><span class="next-up-label">next up</span><span class="next-up-name">{}</span><span class="next-up-artist">{}</span></span>"#,
+        views::thumb(&t.image, views::small_thumbs()),
+        esc(&t.name),
+        esc(&t.artists),
+    ));
 }
 
 // ---------- follow artists, save albums ----------
@@ -2272,8 +2526,10 @@ fn lyrics_song_known(t: &TrackItem) {
 }
 
 pub fn render_lyrics_card() {
-    let (html, plain_text, rtl) = st(|s| {
-        let Some(t) = &s.now else { return (String::new(), false, false) };
+    let (html, plain_text, rtl, empty, one_line) = st(|s| {
+        // (the full view and the lyrics strip show one line of these lyrics)
+        let one_line = s.fad_open || s.win_mode == "lyrics";
+        let Some(t) = &s.now else { return (String::new(), false, false, true, one_line) };
         s.last_line = -1;
         // lines without their time are plain text: none of them is ever "the one sung now"
         let timed = crate::lyrics::timed(s);
@@ -2285,7 +2541,7 @@ pub fn render_lyrics_card() {
             Some(lines) if timed => lines.iter().enumerate().map(|(i, l)| format!(r#"<p data-line="{i}">{}</p>"#, esc(&l.words))).collect(),
             Some(lines) => lines.iter().map(|l| format!("<p>{}</p>", esc(&l.words))).collect(),
         };
-        (html, s.lyrics.is_some() && !timed, s.lyrics.is_some() && s.lyr.rtl)
+        (html, s.lyrics.is_some() && !timed, s.lyrics.is_some() && s.lyr.rtl, lyrics_card_empty(s), one_line)
     });
     let lines = el("lyrics-lines");
     lines.set_inner_html(&html);
@@ -2295,7 +2551,16 @@ pub fn render_lyrics_card() {
     } else {
         let _ = lines.remove_attribute("dir");
     }
+    // a card with nothing to show shrinks to its title, and the song that comes
+    // next is shown under it instead
+    toggle(&el("lyrics-card"), "empty", empty);
+    refresh_next_up();
     tint_lyrics_card();
+    // another song, or its lyrics arrived: no line of it is sung yet (the next
+    // tick finds the one that is)
+    if one_line {
+        draw_line(-1);
+    }
 }
 
 /// The side card in the colours Spotify gives the song's lyrics, when the lyrics
@@ -2331,15 +2596,50 @@ pub fn tint_lyrics_card() {
 /// Works out again which line is sung now and marks it, whatever was marked before
 /// (the page was drawn anew, or the song's lyrics were shifted).
 pub fn resync_lyrics() {
-    let pos = st(|s| {
+    let (pos, one_line) = st(|s| {
         s.last_line = -1;
-        s.position()
+        (s.position(), s.fad_open || s.win_mode == "lyrics")
     });
+    // (while no line is sung yet `sync_lyrics` has nothing new to say: the full view
+    // and the lyrics strip are told so here)
+    if one_line {
+        draw_line(-1);
+    }
     sync_lyrics(pos);
 }
 
+/// The full view and the lyrics strip show one line, not the list: line `idx` of
+/// the lyrics (-1: none is sung yet), and the strip the one after it too. Lyrics
+/// without times never have a line that is sung: the full view shows none, the
+/// strip the song's name.
+fn draw_line(idx: i64) {
+    let (fad, strip, now, next) = st(|s| {
+        let timed = crate::lyrics::timed(s);
+        let line = |i: i64| {
+            let l = s.lyrics.as_ref().filter(|_| timed && i >= 0)?.get(i as usize)?;
+            // (a line without words is a pause in the singing)
+            Some(if l.words.trim().is_empty() { "♪".to_string() } else { l.words.clone() })
+        };
+        let title = s.now.as_ref().map(|t| t.name.clone()).unwrap_or_else(|| "nothing plays yet~".into());
+        let (now, next) = match line(idx) {
+            Some(words) => (words, line(idx + 1).unwrap_or_default()),
+            // before the first line: the song's name, and the line that comes first
+            None if timed => (title, line(0).unwrap_or_default()),
+            None => (title, s.now.as_ref().map(|t| t.artists.clone()).unwrap_or_default()),
+        };
+        (s.fad_open.then(|| line(idx).unwrap_or_default()), s.win_mode == "lyrics", now, next)
+    });
+    if let Some(words) = fad {
+        crate::fad::draw_line(&words);
+    }
+    if strip {
+        set_text(&el("strip-now"), &now);
+        set_text(&el("strip-next"), &next);
+    }
+}
+
 fn sync_lyrics(pos: f64) {
-    let idx = st(|s| {
+    let found = st(|s| {
         let lines = s.lyrics.as_ref()?;
         if !crate::lyrics::timed(s) {
             return None; // not time-synced
@@ -2359,9 +2659,17 @@ fn sync_lyrics(pos: f64) {
             return None;
         }
         s.last_line = idx;
-        Some(idx)
+        Some((idx, s.covered(), s.fad_open || s.win_mode == "lyrics"))
     });
-    let Some(idx) = idx else { return };
+    let Some((idx, covered, one_line)) = found else { return };
+    if one_line {
+        draw_line(idx);
+    }
+    // the lists of lines are behind the full view, or not in a strip's window:
+    // they are marked again when they are back (`resync_lyrics`)
+    if covered {
+        return;
+    }
     let main = main_el();
     for (root, is_view) in [(try_el("lyrics-lines"), false), (try_el("lyrics-view"), true)] {
         let Some(root) = root else { continue };
@@ -2451,6 +2759,7 @@ pub async fn check_for_update() {
 
 pub fn show_update() {
     let Some(u) = st(|s| s.update.clone()) else { return };
+    leave_small_mode();
     set_text(&el("update-text"), &format!("version {} is ready (you have {})", u.version, u.current));
     set_text(&el("update-notes"), u.notes.as_deref().unwrap_or(""));
     toggle(&el("update-notes"), "hidden", u.notes.as_deref().unwrap_or("").is_empty());
@@ -2697,6 +3006,8 @@ pub async fn connect_saved() {
                     }
                     after_login().await;
                 } else {
+                    // (the window may have been made a strip while Spotify was waited for)
+                    leave_small_mode();
                     remove_class(&el("login"), "hidden");
                 }
                 return;

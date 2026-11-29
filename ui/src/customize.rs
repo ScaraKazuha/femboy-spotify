@@ -312,9 +312,12 @@ fn extensions_html(s: &State) -> String {
             .collect()
     };
     let (main, labs) = (rows(false), rows(true));
+    // (the full view is not an extension: it costs nothing until it is opened. Its
+    // row holds what it shows)
     format!(
-        r#"{}<div class="cz-list">{main}</div>{}"#,
+        r#"{}<div class="cz-list">{main}{}</div>{}"#,
         section_head("Extensions"),
+        crate::fad::options_html(&s.fad),
         if labs.is_empty() { String::new() } else { format!(r#"{}<div class="cz-list">{labs}</div>"#, section_head("Labs ♡")) },
     )
 }
@@ -524,6 +527,9 @@ pub fn click(action: &str, arg: &str, el: &Element) {
         ("bm-open" | "bm-del", _) => crate::bookmarks::click(action, arg),
         // the lyrics page's row of tools
         ("lyr", _) => crate::lyrics::click(arg),
+        // the full view: its own buttons, and its switches on the Extensions tab
+        ("fad", _) => crate::fad::click(arg),
+        ("fad-opt", key) => crate::fad::flip_option(key, el),
         // the sleep timer's time left, in the player bar
         ("sleep", "menu") => crate::menu::open_sleep_menu(el.clone()),
         // the Layout tab: the sidebar's buttons...

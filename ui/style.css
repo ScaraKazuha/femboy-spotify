@@ -813,6 +813,29 @@ img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
 .lyrics-card.tinted .lyrics-lines p { opacity: .8; }
 .lyrics-card.tinted .lyrics-lines p.now { color: var(--lyr-hi, #fff); opacity: 1; }
 .lyrics-card.tinted .lyrics-lines.unsynced p { opacity: 1; }
+/* nothing plays, or the song has no lyrics: the card is only its title, and the
+   song that comes next is shown under it (app::refresh_next_up; a click opens the queue) */
+/* (`.empty` is also what an empty page is: none of that page's look belongs here) */
+.lyrics-card.empty { flex: 0 0 auto; padding: 0; color: #fff; font-size: inherit; text-align: inherit; }
+.lyrics-card.empty .lyrics-lines { display: none; }
+.next-up {
+  flex: 0 0 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  border: 2px solid var(--line);
+  background: color-mix(in srgb, var(--surface-hi) 60%, transparent);
+  text-align: left;
+}
+.next-up:hover { background: var(--surface-hi); }
+.next-up img { flex: 0 0 44px; width: 44px; height: 44px; border-radius: var(--r-sm); border: 2px solid var(--line-strong); object-fit: cover; }
+.next-up-text { min-width: 0; display: flex; flex-direction: column; }
+.next-up-label { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--plum-soft); }
+.next-up-name { font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.next-up-artist { font-size: 14px; color: var(--plum-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ───────── player bar ───────── */
 
@@ -1240,9 +1263,11 @@ input[type="file"]::file-selector-button {
   transition: transform .15s, opacity .15s, filter .15s;
 }
 /* shuffle / repeat carry a dot under the picture while they are on: always there,
-   so it can fade in and out */
+   so it can fade in and out. The dot is the one way the player bar says "on": the
+   now-playing button, which is no drawn player button, has it too */
 [data-art].icon-btn { position: relative; width: 46px; height: 46px; }
-[data-art].icon-btn::after {
+.player .icon-btn { position: relative; }
+[data-art].icon-btn::after, .player .icon-btn::after {
   content: "";
   position: absolute;
   left: 50%;
@@ -1256,7 +1281,9 @@ input[type="file"]::file-selector-button {
   transform: scale(0);
   transition: opacity .25s var(--ease), transform .35s var(--spring);
 }
-[data-art].icon-btn.active::after { opacity: 1; transform: none; }
+[data-art].icon-btn.active::after, .player .icon-btn.active::after { opacity: 1; transform: none; }
+/* (and no pink glow around its picture on top of the dot) */
+#btn-np.active > .ico.art { filter: none; }
 [data-art].icon-btn:hover { background: none; }
 [data-art].icon-btn:hover .ico.art { transform: scale(1.12) rotate(-4deg); }
 [data-art].icon-btn:active .ico.art { transform: scale(.9); }
@@ -2307,3 +2334,165 @@ kbd {
 [data-look="spotify"] .avatar.shy::after { border-color: #121212; background: #b3b3b3; }
 [data-look="spotify"] .sleep-left { height: 22px; border: 0; background: #2a2a2a; color: #b3b3b3; font-size: 12px; }
 [data-look="spotify"] .sleep-left:hover { background: #3e3e3e; color: #fff; }
+
+/* ───────── the "Full view" row of the Extensions tab: small switches ───────── */
+.cz-opts { flex: 0 1 auto; max-width: 62%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px 16px; }
+.cz-opt { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: var(--plum-2); }
+.cz-opt:hover { color: var(--plum); }
+.cz-opt .switch { flex: 0 0 32px; width: 32px; height: 18px; }
+.cz-opt .switch i { left: 2px; top: 2px; width: 14px; height: 14px; }
+.cz-opt[aria-checked="true"] .switch { background: var(--pink-2); }
+.cz-opt[aria-checked="true"] .switch i { transform: translateX(14px); }
+
+/* ───────── the full view (src/fad.rs) ───────── */
+/* What plays, over the whole window. Behind it the cover, blurred while it is small
+   and then stretched (as on the lyrics page), so the blur costs one little texture
+   and not a pass over the whole window; motion.rs lets it drift while the view is
+   open. The view is solid: nothing of the app shows through it. */
+#fad { background: var(--bg); color: var(--plum); overflow: hidden; }
+#fad-bg { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+#fad-bg img {
+  position: absolute;
+  left: calc(50% - 80px);
+  top: calc(50% - 80px);
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+  object-fit: cover;
+  filter: blur(20px) saturate(1.4);
+  opacity: .75;
+  transform: scale(8);
+  will-change: transform;
+}
+/* a veil of the look's own colour, so the words read on any cover */
+#fad-bg::after { content: ""; position: absolute; inset: 0; background: var(--panel-solid); opacity: .4; }
+#fad-close { position: absolute; top: 18px; right: 18px; z-index: 1; }
+.fad-main { position: relative; width: 100%; padding: 0 6vw; display: flex; align-items: center; justify-content: center; gap: 5vw; }
+.fad-art { position: relative; flex: 0 0 auto; width: min(56vh, 36vw); aspect-ratio: 1; }
+#fad-cover {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--r-xl);
+  border: 3px solid var(--line-strong);
+  overflow: hidden;
+  background: var(--pink-soft);
+  box-shadow: 0 24px 60px rgba(var(--shadow-rgb), .3);
+}
+#fad-cover img { width: 100%; height: 100%; object-fit: cover; }
+/* a record half behind the cover (only when art/icons/vinyl.png was dropped in);
+   motion.rs turns it while the music plays */
+#fad-vinyl { position: absolute; top: 4%; left: 46%; width: 92%; height: 92%; }
+#fad-vinyl:empty { display: none; }
+#fad-vinyl img { width: 100%; height: 100%; object-fit: contain; will-change: transform; }
+.fad-info { flex: 0 1 44vw; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+#fad-name { font-size: clamp(34px, 6.4vh, 72px); font-weight: 700; line-height: 1.06; text-transform: uppercase; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+#fad-artist { font-size: clamp(20px, 3.2vh, 34px); color: var(--plum-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the line that is sung: room for two rows of it, so the bar under it never moves */
+#fad-line { height: 2.5em; margin-top: 2vh; font-size: clamp(20px, 3.3vh, 36px); font-weight: 600; line-height: 1.25; color: var(--pink-text); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+#fad-bar { position: relative; align-self: stretch; flex: 0 0 auto; height: 8px; margin-top: 2vh; border-radius: 8px; background: var(--track); overflow: hidden; }
+#fad-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 8px; background: linear-gradient(90deg, var(--accent-grad-top), var(--accent-grad-bottom)); }
+#fad-time { font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--plum-2); }
+#fad-controls { display: flex; align-items: center; gap: 18px; margin-top: 1vh; }
+#fad-controls [data-art].icon-btn .ico.art { width: 42px; height: 42px; }
+/* the song that comes next, in the corner */
+#fad-next {
+  position: absolute;
+  right: 4vw;
+  bottom: 4vh;
+  max-width: min(440px, 60vw);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 16px 10px 10px;
+  border-radius: var(--r-md);
+  border: 2px solid var(--line);
+  background: color-mix(in srgb, var(--panel-solid) 72%, transparent);
+}
+#fad-next img { flex: 0 0 52px; width: 52px; height: 52px; border-radius: var(--r-sm); object-fit: cover; }
+.fad-next-text { min-width: 0; display: flex; flex-direction: column; }
+.fad-next-label { font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--plum-soft); }
+.fad-next-name { font-size: 18px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fad-next-artist { font-size: 15px; color: var(--plum-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* its options (the "Full view" row of the Extensions tab) */
+#fad.no-controls #fad-controls, #fad.no-lyrics #fad-line, #fad.no-next #fad-next { display: none; }
+#fad.vertical .fad-main { flex-direction: column; gap: 3vh; text-align: center; }
+#fad.vertical .fad-art { width: min(44vh, 60vw); }
+#fad.vertical .fad-info { flex: 0 0 auto; width: min(78vw, 900px); align-items: center; gap: 6px; }
+#fad.vertical #fad-name { font-size: clamp(28px, 4.6vh, 54px); -webkit-line-clamp: 1; }
+#fad.vertical #fad-line { height: 1.25em; margin-top: 1vh; -webkit-line-clamp: 1; }
+#fad.vertical #fad-bar { margin-top: 1vh; }
+/* the Spotify look: black, white words, a green bar, no drawings */
+[data-look="spotify"] #fad { background: #000; }
+[data-look="spotify"] #fad-bg, [data-look="spotify"] #fad-vinyl { display: none; }
+[data-look="spotify"] #fad-cover { border: 0; border-radius: 8px; box-shadow: 0 8px 60px rgba(0, 0, 0, .6); }
+[data-look="spotify"] #fad-name { text-transform: none; font-weight: 800; letter-spacing: -1px; }
+[data-look="spotify"] #fad-line { color: #fff; }
+[data-look="spotify"] #fad-bar { height: 4px; }
+[data-look="spotify"] #fad-next { border: 0; border-radius: 8px; background: #1f1f1f; }
+[data-look="spotify"] #fad-next img { border-radius: 4px; }
+[data-look="spotify"] .next-up { border: 0; border-radius: 8px; background: #1f1f1f; }
+[data-look="spotify"] .next-up:hover { background: #2a2a2a; }
+[data-look="spotify"] .next-up img { border: 0; border-radius: 4px; }
+[data-look="spotify"] .cz-opt[aria-checked="true"] .switch { background: #1ed760; }
+
+/* ───────── window modes: the mini player and the lyrics strip ───────── */
+/* `data-mode` on <html> (app::set_window_mode): the window is a small strip that
+   stays on top, and only the player bar is shown, laid out anew. The app's side
+   makes the window 460x124 (mini) or 620x190 (lyrics) and zooms the page so that
+   it is always laid out for that size, whatever the strip is dragged to. */
+.mini-bar, #strip-lyrics { display: none; }
+[data-mode] .topbar, [data-mode] .sidebar, [data-mode] .main, [data-mode] .right, [data-mode] .ears,
+[data-mode] .extras, [data-mode] .devices-pop, [data-mode] .overlay:not(#askbox) { display: none !important; }
+[data-mode] #app { display: block; height: 100vh; padding: 0; }
+/* cover | name and artist | previous, play, next | like | restore and close; the
+   seek bar is a thin line along the bottom edge */
+[data-mode] .player {
+  position: relative;
+  height: 100vh;
+  padding: 12px 10px 16px 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 8px;
+  box-shadow: inset 0 0 0 2px var(--line);
+}
+[data-mode] .np, [data-mode] .controls { display: contents; }
+/* (the strip is dragged by its cover: app::show_window_mode marks it for the app) */
+[data-mode] .np-cover { grid-area: 1 / 1; width: 96px; height: 96px; cursor: grab; }
+[data-mode] .np-text { grid-area: 1 / 2; }
+[data-mode] .np-name { font-size: 16px; }
+[data-mode] .np-artist { font-size: 13px; }
+[data-mode] .buttons { grid-area: 1 / 3; gap: 0; }
+[data-mode] #btn-shuffle, [data-mode] #btn-repeat { display: none; }
+[data-mode] .buttons .icon-btn { width: 36px; height: 36px; }
+[data-mode] .buttons [data-art].icon-btn .ico.art { width: 32px; height: 32px; }
+[data-mode] .play-btn { width: 46px; height: 46px; }
+[data-mode] .play-btn[data-art] .ico.art { width: 46px; height: 46px; }
+[data-mode] .np .add-btn { grid-area: 1 / 4; width: 34px; height: 34px; }
+[data-mode] .np .add-btn[data-art] .ico.art { width: 30px; height: 30px; }
+[data-mode] .progress { position: absolute; left: 0; right: 0; bottom: 0; width: auto; gap: 0; }
+[data-mode] .progress > span, [data-mode] .progress > .sleep-left { display: none; }
+[data-mode] .progress .bar { height: 5px; border-radius: 0; }
+[data-mode] .progress .bar::before { inset: -6px 0 0; }
+[data-mode] .progress .bar-fill { border-radius: 0; }
+/* back to the full window, close; the rest of the bar is a place to drag by */
+[data-mode] .mini-bar { grid-area: 1 / 5; align-self: stretch; width: 28px; display: flex; flex-direction: column; align-items: center; gap: 2px; cursor: grab; }
+[data-mode] .mini-bar .icon-btn { flex: 0 0 28px; width: 28px; height: 28px; }
+[data-mode] .mini-bar .icon-btn > .ico { width: 18px; height: 18px; }
+[data-mode] .mini-bar::after { content: ""; flex: 1; width: 6px; margin-top: 4px; border-radius: 3px; background: repeating-linear-gradient(180deg, var(--line-strong) 0 3px, transparent 3px 7px); opacity: .7; }
+/* the lyrics strip: the same strip with a smaller cover, and under it the line
+   that is sung with the one after it */
+[data-mode="lyrics"] .player { grid-template-rows: auto minmax(0, 1fr); }
+[data-mode="lyrics"] .np-cover { width: 64px; height: 64px; }
+[data-mode="lyrics"] #strip-lyrics { grid-area: 2 / 1 / 3 / -1; min-height: 0; padding: 0 8px; display: flex; flex-direction: column; justify-content: center; text-align: center; overflow: hidden; }
+#strip-now { margin: 0; font-size: 24px; font-weight: 700; line-height: 1.15; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+#strip-next { margin: 4px 0 0; font-size: 15px; font-weight: 500; color: var(--plum-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* what may still come up in a strip is made to fit it */
+[data-mode] .toast { bottom: 12px; max-width: 92vw; padding: 6px 14px; font-size: 13px; }
+[data-mode] .ask-card { max-width: 96vw; max-height: 96vh; padding: 8px 16px; overflow: auto; }
+[data-mode] .ask-card::before, [data-mode] .ask-card::after { display: none; }
+[data-mode] .ask-card h2 { margin: 0 0 4px; font-size: 16px; }
+[data-look="spotify"][data-mode] .play-btn { width: 38px; height: 38px; }
+[data-look="spotify"][data-mode] .mini-bar .icon-btn:hover { color: #fff; }

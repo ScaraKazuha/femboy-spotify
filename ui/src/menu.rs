@@ -229,6 +229,10 @@ fn focus_first(m: &Element) {
 
 pub fn show(items: Vec<Item>, at: At, owner: Option<Element>) {
     close();
+    // the mini player and the lyrics strip are 124 px high: no menu fits in there
+    if st(|s| s.small()) {
+        return;
+    }
     let before = document().active_element().and_then(|a| a.dyn_into::<HtmlElement>().ok());
     BEFORE.with(|b| *b.borrow_mut() = before);
     let m = menu_el();
@@ -535,6 +539,12 @@ pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<E
     }
     items.push(Item::Sep);
     crate::ext::track_menu(&t, index, &mut items);
+    // the song that plays: its big views
+    if index < 0 {
+        items.push(item("full-view", "Full view", crate::fad::open_or_close));
+        items.push(item("lyrics-popup", "Pop-up lyrics", || app::toggle_window_mode("lyrics")));
+        items.push(Item::Sep);
+    }
     let uri = t.uri.clone();
     items.push(sub("share", "Share", move || {
         let (link, uri) = (link.clone(), uri.clone());

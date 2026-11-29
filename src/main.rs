@@ -37,6 +37,20 @@ struct AppState {
     home_parts: std::sync::Mutex<Vec<Option<String>>>,
     /// a sign-in in progress: its OAuth state and where to send the code
     login_wait: std::sync::Mutex<Option<(String, tokio::sync::oneshot::Sender<Result<String, String>>)>>,
+    /// how the main window is used ("mini": the mini player, "lyrics": the lyrics
+    /// strip, anything else: the usual window), and how the window stood before it
+    /// was made a strip (see `window_mode`)
+    win_mode: std::sync::Mutex<(String, Option<SavedWindow>)>,
+}
+
+/// How the main window stood before it became a strip: put back when it is the
+/// usual window again.
+#[derive(Clone, Copy)]
+struct SavedWindow {
+    size: tauri::PhysicalSize<u32>,
+    position: tauri::PhysicalPosition<i32>,
+    maximized: bool,
+    fullscreen: bool,
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -688,18 +702,184 @@ async fn player_login(app: AppHandle) -> CmdResult<()> {
     w.set_focus().map_err(err)
 }
 
+// ---------- window modes: the mini player and the lyrics strip ----------
+//
+// Not more windows (each webview costs 60-100 MB): the main window itself is made a
+// small strip that stays on top, and the page shows only its player bar in it
+// (`data-mode` in ui/style.css). All the sizing is done here, so the page needs no
+// permission to resize or pin the window.
+
+/// The sizes the page is laid out for, in logical pixels: the usual window, the
+/// mini player, the lyrics strip.
+const DESIGN: (f64, f64) = (1480.0, 880.0);
+const MINI: (f64, f64) = (460.0, 124.0);
+const LYRICS: (f64, f64) = (620.0, 190.0);
+/// The smallest a strip can be dragged to, and the smallest the usual window can
+/// (the same as in tauri.conf.json).
+const STRIP_MIN: (f64, f64) = (300.0, 90.0);
+const WINDOW_MIN: (f64, f64) = (760.0, 460.0);
+/// How far from the screen's corner a strip is put.
+const STRIP_MARGIN: f64 = 24.0;
+
+/// The size of the strip a window mode asks for (`None`: the usual window).
+fn strip_size(mode: &str) -> Option<(f64, f64)> {
+    match mode {
+        "mini" => Some(MINI),
+        "lyrics" => Some(LYRICS),
+        _ => None,
+    }
+}
+
+/// The main window's mode right now.
+fn current_mode(app: &AppHandle) -> String {
+    app.state::<AppState>().win_mode.lock().unwrap_or_else(|e| e.into_inner()).0.clone()
+}
+
+/// Where a strip of `size` goes: the bottom-right corner of the work area (the
+/// screen without the taskbar) at `area_pos` / `area_size`, a margin away from its
+/// edges. Everything in physical pixels.
+fn strip_position(area_pos: (i32, i32), area_size: (u32, u32), size: (f64, f64), margin: f64) -> (i32, i32) {
+    let x = f64::from(area_pos.0) + f64::from(area_size.0) - size.0 - margin;
+    let y = f64::from(area_pos.1) + f64::from(area_size.1) - size.1 - margin;
+    // (a work area smaller than the strip: the strip starts at its corner)
+    (x.round().max(f64::from(area_pos.0)) as i32, y.round().max(f64::from(area_pos.1)) as i32)
+}
+
+/// Makes the main window the mini player ("mini"), the lyrics strip ("lyrics") or
+/// the usual window again ("normal"). A strip is small, stays on top of the other
+/// windows and starts in the bottom-right corner of its screen; going back puts
+/// the window where and how it was.
+///
+/// The mode is never held locked while the window is asked or told something: the
+/// window's own thread reads it on every resize (`fit_zoom`). What is held instead
+/// is `MODE_CHANGE`, which nothing else takes: two changes asked for in one breath
+/// run one after the other, never mixed.
+#[tauri::command]
+async fn window_mode(app: AppHandle, state: State<'_, AppState>, mode: String) -> CmdResult<()> {
+    if !matches!(mode.as_str(), "normal" | "mini" | "lyrics") {
+        return Err(format!("unknown window mode {mode}"));
+    }
+    let _one_at_a_time = MODE_CHANGE.lock().unwrap_or_else(|e| e.into_inner());
+    let w = app.get_webview_window("main").ok_or("no main window")?;
+    let was_strip = strip_size(&current_mode(&app)).is_some();
+    match strip_size(&mode) {
+        Some(size) => {
+            if !was_strip {
+                // out of fullscreen and maximized first: what is remembered next is
+                // the window's own size and place
+                let (fullscreen, maximized) = (w.is_fullscreen().map_err(err)?, w.is_maximized().map_err(err)?);
+                if fullscreen {
+                    w.set_fullscreen(false).map_err(err)?;
+                }
+                if maximized {
+                    w.unmaximize().map_err(err)?;
+                }
+                let saved = SavedWindow { size: w.inner_size().map_err(err)?, position: w.outer_position().map_err(err)?, maximized, fullscreen };
+                state.win_mode.lock().unwrap_or_else(|e| e.into_inner()).1 = Some(saved);
+            }
+            // (the mode first: the resize that follows zooms the page for it)
+            state.win_mode.lock().unwrap_or_else(|e| e.into_inner()).0 = mode.clone();
+            // a double click on what the strip is dragged by must not maximize it
+            w.set_maximizable(false).map_err(err)?;
+            w.set_min_size(Some(tauri::LogicalSize::new(STRIP_MIN.0, STRIP_MIN.1))).map_err(err)?;
+            w.set_size(tauri::LogicalSize::new(size.0, size.1)).map_err(err)?;
+            w.set_always_on_top(true).map_err(err)?;
+            if let Ok(Some(monitor)) = w.current_monitor() {
+                let (scale, area) = (monitor.scale_factor(), monitor.work_area());
+                let (x, y) = strip_position(
+                    (area.position.x, area.position.y),
+                    (area.size.width, area.size.height),
+                    (size.0 * scale, size.1 * scale),
+                    STRIP_MARGIN * scale,
+                );
+                w.set_position(tauri::PhysicalPosition::new(x, y)).map_err(err)?;
+            }
+        }
+        None => {
+            let saved = {
+                let mut m = state.win_mode.lock().unwrap_or_else(|e| e.into_inner());
+                m.0 = mode.clone();
+                m.1.take()
+            };
+            // The usual window already (the page asks for it at every start): it is
+            // left alone. Even giving it its smallest size again would do harm: that
+            // sets the window's size anew, which takes a maximized window out of
+            // "maximized" while it stays as big as the screen.
+            if was_strip || saved.is_some() {
+                w.set_always_on_top(false).map_err(err)?;
+                w.set_maximizable(true).map_err(err)?;
+                w.set_min_size(Some(tauri::LogicalSize::new(WINDOW_MIN.0, WINDOW_MIN.1))).map_err(err)?;
+            }
+            if let Some(s) = saved {
+                w.set_size(s.size).map_err(err)?;
+                w.set_position(s.position).map_err(err)?;
+                if s.maximized {
+                    w.maximize().map_err(err)?;
+                }
+                if s.fullscreen {
+                    w.set_fullscreen(true).map_err(err)?;
+                }
+            }
+        }
+    }
+    let window = w.as_ref().window();
+    fit_zoom(&window);
+    // (the page that asked may be a new one: it is told how the window stands)
+    tell_window(&window, true);
+    Ok(())
+}
+
+/// held while `window_mode` changes the window (see there)
+static MODE_CHANGE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// What the page is told about the window (the event "window").
+#[derive(Clone, PartialEq, serde::Serialize)]
+struct WindowStand {
+    maximized: bool,
+    fullscreen: bool,
+    mode: String,
+}
+
+/// what the page was told last
+static WINDOW_TOLD: std::sync::Mutex<Option<WindowStand>> = std::sync::Mutex::new(None);
+
+/// Tells the page how the window stands, so its maximize button can show "restore"
+/// while the window is maximized. A resize arrives for every pixel the window is
+/// dragged: the page is only told when something changed (or when `anyway`).
+fn tell_window(window: &tauri::Window, anyway: bool) {
+    let mode = current_mode(window.app_handle());
+    let stand = WindowStand {
+        maximized: window.is_maximized().unwrap_or(false),
+        fullscreen: window.is_fullscreen().unwrap_or(false),
+        mode: if strip_size(&mode).is_some() { mode } else { "normal".into() },
+    };
+    {
+        let mut told = WINDOW_TOLD.lock().unwrap_or_else(|e| e.into_inner());
+        if !anyway && told.as_ref() == Some(&stand) {
+            return;
+        }
+        *told = Some(stand.clone());
+    }
+    let _ = window.app_handle().emit_to("main", "window", stand);
+}
+
 /// The pink UI is laid out for a 1480×880 window. Zoom the page (like the browser's
 /// Ctrl+wheel) so that whole layout fits the current window: bigger on big screens,
 /// smaller when the window is made small. Everything scales together, icons and
-/// text included, so nothing gets cut off or squashed.
+/// text included, so nothing gets cut off or squashed. A strip (the mini player,
+/// the lyrics strip) has a layout and a size of its own, and scales the same way
+/// when it is dragged bigger or smaller.
 fn fit_zoom(window: &tauri::Window) {
-    const DESIGN: (f64, f64) = (1480.0, 880.0);
     let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else { return };
     if size.width == 0 || size.height == 0 {
         return; // minimized
     }
+    let (design, smallest, biggest) = match strip_size(&current_mode(window.app_handle())) {
+        Some(strip) => (strip, 0.6, 2.5),
+        None => (DESIGN, 0.5, 1.75),
+    };
     let logical = size.to_logical::<f64>(scale);
-    let zoom = (logical.width / DESIGN.0).min(logical.height / DESIGN.1).clamp(0.5, 1.75);
+    let zoom = (logical.width / design.0).min(logical.height / design.1).clamp(smallest, biggest);
     let zoom = (zoom * 100.0).round() / 100.0;
     if let Some(w) = window.app_handle().get_webview_window("main") {
         let _ = w.set_zoom(zoom);
@@ -1187,6 +1367,8 @@ fn main() {
                     WindowEvent::Resized(_) => {
                         set_main_hidden(window.app_handle(), window.is_minimized().unwrap_or(false));
                         fit_zoom(window);
+                        // maximizing and restoring arrive as a resize too
+                        tell_window(window, false);
                     }
                     WindowEvent::ScaleFactorChanged { .. } => fit_zoom(window),
                     // some ways back from the taskbar bring no resize
@@ -1280,6 +1462,7 @@ fn main() {
             export_config,
             now_playing_write,
             reveal_log,
+            window_mode,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start femboy spotify");
@@ -1347,6 +1530,20 @@ mod tests {
         assert!(now_playing_ok("a - b", "[1]").is_err());
         assert!(now_playing_ok("a - b", "not json").is_err());
         assert!(now_playing_ok("a - b", &format!(r#"{{"title":"{}"}}"#, "x".repeat(NOW_PLAYING_MAX_JSON))).is_err());
+    }
+
+    #[test]
+    fn a_strip_goes_to_the_corner_of_the_work_area() {
+        assert_eq!((strip_size("mini"), strip_size("lyrics")), (Some(MINI), Some(LYRICS)));
+        assert_eq!((strip_size("normal"), strip_size(""), strip_size("huge")), (None, None, None));
+        // a 1920x1040 work area (the taskbar took 40) at 100 %: 24 px from its edges
+        assert_eq!(strip_position((0, 0), (1920, 1040), MINI, STRIP_MARGIN), (1436, 892));
+        // a second screen to the left, at 150 %: sizes and margin are 1.5 times as many pixels
+        assert_eq!(strip_position((-2560, 0), (2560, 1400), (MINI.0 * 1.5, MINI.1 * 1.5), STRIP_MARGIN * 1.5), (-726, 1178));
+        // a work area smaller than the strip: the strip starts at its corner
+        assert_eq!(strip_position((100, 50), (300, 100), LYRICS, STRIP_MARGIN), (100, 50));
+        // a strip is never bigger than the smallest the usual window can be
+        assert!(MINI.0 < WINDOW_MIN.0 && LYRICS.0 < WINDOW_MIN.0 && STRIP_MIN.0 <= MINI.0 && STRIP_MIN.1 <= MINI.1);
     }
 
     #[test]

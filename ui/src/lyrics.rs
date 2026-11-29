@@ -184,6 +184,11 @@ pub fn tools_html(s: &State) -> String {
     }
     html.push_str(&chip("copy", "copy lyrics", "copy all the lines", false, false));
     html.push_str(&chip("colors", "song colours", "the lyrics card on the right in this song's own colours", c.colors, false));
+    // the window as a small strip with the line that is sung (app::set_window_mode)
+    html.push_str(&format!(
+        r#"<button class="chip icon-chip" data-cz="lyr:popup" data-tip="the lyrics in a small window that stays on top" aria-label="pop-up lyrics">{}pop-up lyrics</button>"#,
+        crate::icons::icon("lyrics-popup"),
+    ));
     if !s.lyr.provider.is_empty() {
         html.push_str(&format!(r#"<span class="lyr-note">lyrics by {}</span>"#, esc(&s.lyr.provider)));
     }
@@ -242,6 +247,8 @@ pub fn click(arg: &str) {
                 None => toast("no lyrics to copy~"),
             }
         }
+        // (the page is not on screen in that mode: nothing of the row to go back to)
+        "popup" => return app::toggle_window_mode("lyrics"),
         _ => return,
     }
     // (the row was drawn again: the key that pressed the chip stays on it)

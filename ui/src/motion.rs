@@ -1,7 +1,8 @@
 //! The little endless motions: the buddy swaying (and bopping while music plays,
 //! with a floating note), the DJ X badge glowing, the panels' ears twitching and the
-//! banner's stars twinkling; and, with "pretty lyrics" on, the lyrics page's blurred
-//! cover drifting, its line filling up as it is sung and its interludes' marks.
+//! banner's stars twinkling; with "pretty lyrics" on, the lyrics page's blurred
+//! cover drifting, its line filling up as it is sung and its interludes' marks; and,
+//! while the full view is open, its blurred cover drifting and its record turning.
 //!
 //! They used to be endless CSS animations. Those redraw at the screen's refresh rate
 //! (240 times a second on a 240 Hz screen) for as long as they run, which kept
@@ -61,6 +62,20 @@ struct Found {
     stars: Vec<Element>,
     /// what "pretty lyrics" moves, while the lyrics page shows lines that it draws
     lyrics: Option<Lyrics>,
+    /// what moves in the full view (fad.rs), while it is open
+    fad: Option<Fad>,
+}
+
+/// What moves in the full view.
+struct Fad {
+    /// the blurred cover behind everything
+    bg: Option<Element>,
+    /// the record half behind the cover (only when its picture was dropped in)
+    vinyl: Option<Element>,
+    /// how far the record has turned (degrees) and when it was last moved (s): it
+    /// turns while the music plays and stands where it stopped
+    angle: f64,
+    turned_at: f64,
 }
 
 /// What "pretty lyrics" moves on the lyrics page.
@@ -93,6 +108,30 @@ thread_local! {
     /// "pretty lyrics" is on (kept here like `LITE`): while it is off the frames
     /// never look for the lyrics page
     static PRETTY: Cell<bool> = const { Cell::new(false) };
+    /// the full view is open (kept here like `LITE`): while it is closed the frames
+    /// never look for it
+    static FAD: Cell<bool> = const { Cell::new(false) };
+    /// the window is the mini player or the lyrics strip (kept here like `LITE`)
+    static STRIP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The full view opened or closed (fad.rs says so).
+pub fn set_fad(on: bool) {
+    FAD.with(|f| f.set(on));
+    look_again();
+}
+
+/// The window became a strip, or the usual window again (app.rs says so).
+pub fn set_strip(on: bool) {
+    STRIP.with(|s| s.set(on));
+    look_again();
+}
+
+/// Nobody sees the page: the full view lies over it, or the window is a strip that
+/// shows only the player bar's song and buttons. The buddy, the ears, the banner's
+/// stars and the lyrics page are not moved meanwhile.
+fn covered() -> bool {
+    FAD.with(|f| f.get()) || STRIP.with(|s| s.get())
 }
 
 /// "Pretty lyrics" on / off. Called by the extension's switch, and once at start.
@@ -163,11 +202,45 @@ pub fn look_again() {
 /// measuring every one. The Spotify look shows no stars and no loading star; Lite
 /// mode hides the stars.
 fn look(plain: bool, lite: bool) -> Found {
+    // (what is in the main panel is behind the full view, or not in a strip's window)
+    let covered = covered();
     Found {
-        beating: doc_query_all(".overlay:not(.hidden) .login-heart, .bell-dot:not(.hidden)"),
-        hopping: if plain { Vec::new() } else { doc_query_all(".loading-art") },
-        stars: if plain || lite { Vec::new() } else { doc_query_all(".hero-deco .s") },
-        lyrics: if PRETTY.with(|p| p.get()) { look_lyrics() } else { None },
+        beating: doc_query_all(if covered { ".overlay:not(.hidden) .login-heart" } else { ".overlay:not(.hidden) .login-heart, .bell-dot:not(.hidden)" }),
+        hopping: if plain || covered { Vec::new() } else { doc_query_all(".loading-art") },
+        stars: if plain || lite || covered { Vec::new() } else { doc_query_all(".hero-deco .s") },
+        lyrics: if PRETTY.with(|p| p.get()) && !covered { look_lyrics() } else { None },
+        fad: if FAD.with(|f| f.get()) { look_fad() } else { None },
+    }
+}
+
+/// What the full view has to move right now (`None`: it shows neither a cover
+/// behind it nor a record).
+fn look_fad() -> Option<Fad> {
+    let bg = try_el("fad-bg").and_then(|b| query(&b, "img"));
+    let vinyl = try_el("fad-vinyl").and_then(|v| query(&v, "img"));
+    if bg.is_none() && vinyl.is_none() {
+        return None;
+    }
+    // (a record that was turning goes on from where it stood: the page is looked at
+    // again a few times a second)
+    let (angle, turned_at) = FOUND.with(|f| f.borrow().fad.as_ref().map(|f| (f.angle, f.turned_at))).unwrap_or((0.0, now_ms() / 1000.0));
+    Some(Fad { bg, vinyl, angle, turned_at })
+}
+
+/// One frame of the full view, 15 times a second: the blurred cover drifts (it is
+/// small and stretched, so this moves one little texture), and the record turns
+/// while the music plays, once round in ten seconds.
+fn draw_fad(f: &mut Fad, t: f64, vibing: bool) {
+    if let Some(bg) = &f.bg {
+        let (x, y, turn) = (36.0 * (t / 13.0).sin(), 24.0 * (t / 9.0).cos(), (t * 1.2) % 360.0);
+        set(bg, "transform", &format!("translate({x:.1}px, {y:.1}px) rotate({turn:.2}deg) scale(8)"));
+    }
+    if let Some(vinyl) = &f.vinyl {
+        if vibing {
+            f.angle = (f.angle + (t - f.turned_at) * 36.0) % 360.0;
+            set(vinyl, "transform", &format!("rotate({:.1}deg)", f.angle));
+        }
+        f.turned_at = t;
     }
 }
 
@@ -265,16 +338,20 @@ fn frame() {
     let t = now_ms() / 1000.0;
     let (vibing, dj) = st(|s| (s.playing && !s.buffering, s.dj_on));
     let lite = LITE.with(|l| l.get());
+    // the page is behind the full view, or the window is a strip: the buddy and
+    // the ears are not on screen, so they are not what a frame is for
+    let covered = covered();
     // (no ears in the Spotify look, and none to move in Lite mode)
-    let twitching = !lite && !PLAIN.with(|p| p.get()) && GROUPS.iter().any(|(_, o)| twitch_at(t, *o).is_some());
+    let twitching = !lite && !covered && !PLAIN.with(|p| p.get()) && GROUPS.iter().any(|(_, o)| twitch_at(t, *o).is_some());
     let busy = FOUND.with(|f| {
         let f = f.borrow();
         !f.beating.is_empty() || !f.hopping.is_empty()
     });
     let looking = n % 8 == 0 || LOOK.with(|l| l.get());
-    // the slow idle sway needs only 15 frames a second: every second frame ends
-    // here, before the page is asked or told anything
-    if !(vibing || dj || twitching || busy || looking) && n % 2 == 1 {
+    let lively = if covered { busy } else { vibing || dj || twitching || busy };
+    // the slow idle sway (and the full view's drifting cover) needs only 15 frames
+    // a second: every second frame ends here, before the page is asked or told anything
+    if !(lively || looking) && n % 2 == 1 {
         return;
     }
     CHROME.with(|c| {
@@ -288,21 +365,30 @@ fn frame() {
         PLAIN.with(|p| p.set(plain));
         if looking {
             LOOK.with(|l| l.set(false));
-            FOUND.with(|f| *f.borrow_mut() = look(plain, lite));
+            // (looked at first, then put away: the look reads what was found before)
+            let found = look(plain, lite);
+            FOUND.with(|f| *f.borrow_mut() = found);
         }
         FOUND.with(|f| draw_found(&f.borrow(), t));
-        // "pretty lyrics": 15 times a second, and only while the lyrics page is found
+        // "pretty lyrics" and the full view: 15 times a second, and only while the
+        // lyrics page is found, or the view is open
         if n % 2 == 0 {
             FOUND.with(|f| {
-                if let Some(l) = f.borrow_mut().lyrics.as_mut() {
+                let mut f = f.borrow_mut();
+                if let Some(l) = f.lyrics.as_mut() {
                     draw_lyrics(l, t);
+                }
+                if let Some(fad) = f.fad.as_mut() {
+                    draw_fad(fad, t, vibing);
                 }
             });
         }
-        draw_buddy(c, t, vibing, dj, plain);
-        // (an ear caught in a twitch when Lite mode comes on is set back to rest
-        // by this call, like one in the Spotify look)
-        draw_ears(c, t, plain || lite);
+        if !covered {
+            draw_buddy(c, t, vibing, dj, plain);
+        }
+        // (an ear caught in a twitch when Lite mode comes on, or when the page is
+        // covered, is set back to rest by this call, like one in the Spotify look)
+        draw_ears(c, t, plain || lite || covered);
     });
 }
 

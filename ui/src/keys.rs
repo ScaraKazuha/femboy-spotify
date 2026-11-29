@@ -57,7 +57,7 @@ pub const ACTIONS: &[Action] = &[
     Action { id: "hints", label: "Hint keys", defaults: &["F"], run: crate::hints::start },
     Action { id: "cheats", label: "This cheat sheet", defaults: &["Shift+/"], run: open_cheats },
     Action { id: "palette", label: "Command palette", defaults: &["Ctrl+K"], run: crate::palette::open },
-    Action { id: "close", label: "Close hints, palette or menu", defaults: &["Escape"], run: close_things },
+    Action { id: "close", label: "Close hints, menu, full view or mini player", defaults: &["Escape"], run: close_things },
     // the playback extensions (each says so when its switch is off)
     Action { id: "shuffle-plus", label: "Shuffle+ this page", defaults: &[], run: app::shuffle_plus_page },
     Action { id: "loop-a", label: "Loop starts here", defaults: &["["], run: || crate::ext::loop_here(false) },
@@ -69,6 +69,10 @@ pub const ACTIONS: &[Action] = &[
     Action { id: "lyrics-smaller", label: "Lyrics: smaller letters", defaults: &[], run: || crate::lyrics::resize(false) },
     Action { id: "lyrics-earlier", label: "Lyrics: half a second earlier", defaults: &[], run: || crate::lyrics::shift(true) },
     Action { id: "lyrics-later", label: "Lyrics: half a second later", defaults: &[], run: || crate::lyrics::shift(false) },
+    // the big views and the window's modes
+    Action { id: "full-view", label: "Full view", defaults: &["F11"], run: crate::fad::open_or_close },
+    Action { id: "mini-player", label: "Mini player", defaults: &["Ctrl+M"], run: || app::toggle_window_mode("mini") },
+    Action { id: "popup-lyrics", label: "Pop-up lyrics", defaults: &[], run: || app::toggle_window_mode("lyrics") },
 ];
 
 /// The actions a key that is held down goes on doing. Every other one runs once
@@ -129,10 +133,18 @@ fn walk_sidebar(forward: bool) {
     pages[next].unchecked_ref::<HtmlElement>().click();
 }
 
+/// Escape. What lies on top goes first: the tags, the palette or a menu (when one
+/// of them is open the key never gets here: they take it themselves). Then the full
+/// view closes, and a window that is a strip becomes the usual window again.
 fn close_things() {
     crate::hints::clear();
     crate::palette::close();
     crate::menu::close();
+    if crate::fad::is_open() {
+        crate::fad::close();
+    } else {
+        app::set_window_mode("normal");
+    }
 }
 
 // ---------- combos ----------
@@ -459,6 +471,11 @@ pub fn captured(combo: &str) {
 
 /// Shows the cheat sheet: every action with the keys it has now.
 pub fn open_cheats() {
+    // (a strip has no room for it: it would be open without being seen, and keep
+    // the keys to itself)
+    if st(|s| s.small()) {
+        return;
+    }
     let boxed = el("cheats");
     let Some(card) = query(&boxed, ".card") else { return };
     let own = own();

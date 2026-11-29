@@ -86,6 +86,8 @@ cargo run --release --bin femboy-spotify-tui
 | `n` / `p` | next / previous |
 | `/` or `ctrl+L` | search |
 | `alt+←` / `alt+→` | back / forward |
+| `F11` | full view (what plays, over the whole window) |
+| `ctrl+M` | mini player (a small strip that stays on top) |
 
 ## Hacking on the UI
 
@@ -103,6 +105,7 @@ no Spotify login needed (`?shot` starts a song, `?theme=dark`, `?update`, `?nopl
 - `ui/src/theme.rs` the looks and the palettes (eight colours each; every colour variable of `style.css` is worked out of them, and Spicetify's color.ini is read and written), `ui/src/color.rs` the colour sums
 - `ui/src/snippets.rs` the snippets (small CSS tweaks behind switches) and custom CSS, `ui/src/css_safe.rs` the sieve every CSS the user writes goes through (nothing that could load from the internet gets past it), `ui/src/backup.rs` backup, restore and reset
 - `ui/src/lyrics.rs` what the lyrics page adds: its settings (size, alignment, the song's colours), a delay per song, its row of tools, and Latin letters under Korean and Japanese lines; the page itself is in `views.rs`, and what moves on it with "pretty lyrics" in `motion.rs`
+- `ui/src/fad.rs` the full view (what plays over the whole window, with a blurred cover behind it: an overlay of `index.html`, moved by `motion.rs` while it is open); the mini player and the pop-up lyrics strip are the same window made small (`set_window_mode` in `app.rs`, `[data-mode]` in `style.css`, `window_mode` in `src/main.rs`)
 - `ui/src/demo.rs` the pretend backend for demo mode
 
 `cargo test` in `ui/` runs the tests of the parts that need no browser (the colour sums, the palettes, color.ini, the CSS sieve, reading a backup, the shortcut table, what the command palette finds, romanized lyrics).

@@ -36,6 +36,8 @@ pub const KEYS: &[&str] = &[
     "keys",
     // the lyrics page: the size of its letters, where its lines stand, the song's colours
     "lyrics",
+    // the full view: what it shows (its switches are on the Extensions tab)
+    "fad",
 ];
 
 /// Reads a value from the app's store (names: see KV_NAMES in src/main.rs). Nothing

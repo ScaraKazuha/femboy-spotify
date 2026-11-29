@@ -173,6 +173,8 @@ fn checked(name: &str, raw: &str, online: &mut bool) -> Option<String> {
         "ext" => to_string(&tidy_ext(from_str(raw).ok()?, ext_network, online)).ok(),
         // the lyrics page: a size within its limits, one of the two alignments
         "lyrics" => to_string(&from_str::<crate::lyrics::LyricsCfg>(raw).ok()?.fit()).ok(),
+        // the full view: its five switches (anything else in there is not written back)
+        "fad" => to_string(&from_str::<crate::fad::FadCfg>(raw).ok()?).ok(),
         // the Shortcuts tab: only actions this app has, only keys it would have written
         "keys" => {
             let own: crate::keys::Own = from_str(raw).ok()?;

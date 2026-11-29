@@ -74,6 +74,9 @@
         <button class="lyrics-head" id="lyrics-open">Lyrics preview</button>
         <div class="lyrics-lines" id="lyrics-lines"></div>
       </div>
+      <!-- the song that comes next, while the lyrics card has nothing to show
+           (app::refresh_next_up fills it); a click opens the queue -->
+      <button class="next-up hidden" id="next-up" title="open the queue"></button>
     </aside>
 
     <!-- ───────── player bar ───────── -->
@@ -114,15 +117,53 @@
         <div class="bar volume" id="vol-bar"><div class="bar-fill" id="vol-fill"></div><div class="bar-knob" id="vol-knob"></div></div>
         <!-- the volume as a number (the extension "wheel-volume"; double click to type one) -->
         <span class="vol-pct hidden" id="vol-pct"></span>
-        <button class="icon-btn" id="btn-mini" data-art title="compact mode" data-icon="mini"></button>
-        <button class="icon-btn" id="btn-full" data-art title="fullscreen" data-icon="fullscreen"></button>
+        <button class="icon-btn" id="btn-mini" data-art title="mini player" data-icon="mini"></button>
+        <button class="icon-btn" id="btn-full" data-art title="full view" data-icon="fullscreen"></button>
       </div>
+
+      <!-- only while the window is the mini player or the lyrics strip (data-mode on
+           <html>, see app::set_window_mode): back to the full window, close, and
+           the line that is sung with the one after it. The strip is dragged by this
+           bar and by the cover. -->
+      <div class="mini-bar" data-tauri-drag-region>
+        <button class="icon-btn" id="mode-restore" data-art title="back to the full window" data-icon="restore"></button>
+        <button class="icon-btn close" id="mode-close" title="close" data-icon="close"></button>
+      </div>
+      <div id="strip-lyrics"><p id="strip-now"></p><p id="strip-next"></p></div>
     </footer>
 
     <!-- cat ears on top of every panel ฅ^•ﻌ•^ฅ -->
     <div class="ears ears-side" aria-hidden="true"><span class="ear l"></span><span class="ear r"></span></div>
     <div class="ears ears-main" aria-hidden="true"><span class="ear l"></span><span class="ear r"></span></div>
     <div class="ears ears-right" aria-hidden="true"><span class="ear l"></span><span class="ear r"></span></div>
+  </div>
+
+  <!-- the full view (src/fad.rs): what plays, over the whole window. data-keys="pass":
+       Space, N, P, M and the other shortcuts go on working while it is open. It
+       stands before the dialogs, so a dialog that opens meanwhile lies on top of it. -->
+  <div class="overlay hidden" id="fad" data-keys="pass">
+    <div id="fad-bg" aria-hidden="true"></div>
+    <button class="icon-btn" id="fad-close" data-art data-cz="fad:close" title="close the full view" data-icon="fullscreen-exit"></button>
+    <div class="fad-main">
+      <div class="fad-art">
+        <div id="fad-vinyl" aria-hidden="true"></div>
+        <div id="fad-cover"></div>
+      </div>
+      <div class="fad-info">
+        <div id="fad-name"></div>
+        <div id="fad-artist"></div>
+        <div id="fad-line"></div>
+        <div id="fad-bar"><div id="fad-fill"></div></div>
+        <div id="fad-time"></div>
+        <div id="fad-controls">
+          <button class="icon-btn" data-art data-cz="fad:prev" title="previous" data-icon="prev"></button>
+          <button class="play-btn" id="fad-play" data-art data-cz="fad:play" title="play" data-icon="play"></button>
+          <button class="icon-btn" data-art data-cz="fad:next" title="next" data-icon="next"></button>
+          <button class="icon-btn add-btn" id="fad-like" data-art data-cz="fad:like" title="add to liked songs" data-icon="plus-circle"></button>
+        </div>
+      </div>
+    </div>
+    <div id="fad-next" class="hidden"></div>
   </div>
 
   <!-- login -->
