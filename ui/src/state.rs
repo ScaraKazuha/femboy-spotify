@@ -43,6 +43,8 @@ pub struct View {
     pub win: (usize, usize),
     pub row_h: f64,
     pub selected: Option<usize>,
+    /// how far the page was scrolled when it was left, to land there again on back / forward
+    pub scroll: f64,
 }
 
 impl View {

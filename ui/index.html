@@ -48,7 +48,7 @@
     <!-- ───────── left sidebar ───────── -->
     <nav class="sidebar panel">
       <button class="side-btn" data-nav="library" title="your library" data-icon="library"></button>
-      <button class="side-btn" data-nav="search" title="search" data-icon="plus-circle"></button>
+      <button class="side-btn" data-nav="search" title="create" data-icon="plus-circle"></button>
       <button class="side-btn" data-nav="liked" title="liked songs" data-icon="heart"></button>
       <button class="side-btn" data-nav="queue" title="queue" data-icon="bookmark"></button>
       <button class="side-btn" data-nav="recent" title="recently played" data-icon="pie"></button>
@@ -157,7 +157,8 @@
   </div>
 
   <!-- name / confirm dialog (new playlist, rename, delete) -->
-  <div class="overlay hidden" id="askbox">
+  <!-- tabindex: a click beside the buttons keeps the keyboard in the dialog (Enter / Escape) -->
+  <div class="overlay hidden" id="askbox" tabindex="-1">
     <div class="card ask-card">
       <h2 id="ask-title"></h2>
       <p id="ask-text" class="hidden"></p>

@@ -68,6 +68,10 @@ pub fn spot(name: &str) -> Option<String> {
         "menu" => r##"<path d="M4 6.5h16M4 12h16M4 17.5h16" {S} stroke-width="2.4"/>"##,
         "clear-queue" => r##"<path d="M3.5 6.5h11M3.5 12h11M3.5 17.5h7" {S}/><path d="m15.5 14.5 5 5M20.5 14.5l-5 5" {S}/>"##,
         "sparkle" => r##"<path d="M12 2c.9 6.2 2.9 8.2 10 10-7.1 1.8-9.1 3.8-10 10-.9-6.2-2.9-8.2-10-10 7.1-1.8 9.1-3.8 10-10z"/>"##,
+        // the two sidebar buttons that are a drawing in the pink looks (a bow, a cat):
+        // here "log out" is a door with an arrow leaving it, "customize" is sliders
+        "ribbon" => r##"<path fill-rule="evenodd" d="M4.5 3h7A1.5 1.5 0 0 1 13 4.5v15a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 19.5v-15A1.5 1.5 0 0 1 4.5 3zm5.3 8a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/><path d="M16 12h5.6M18.8 8.8 22 12l-3.2 3.2" {S}/>"##,
+        "cat" => r##"<path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17" {S} stroke-width="2"/><circle cx="8.5" cy="6.5" r="2.7"/><circle cx="15.5" cy="12" r="2.7"/><circle cx="10" cy="17.5" r="2.7"/>"##,
         _ => return None,
     };
     Some(strokes(s))

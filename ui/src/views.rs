@@ -354,11 +354,9 @@ fn hero_html(s: &State) -> String {
         ('h', 2, 52, 30), ('h', 52, 14, 40), ('h', 40, 78, 26), ('h', 85, 36, 30),
     ]
     .iter()
-    .enumerate()
-    .map(|(i, (k, x, y, sz))| {
+    .map(|(k, x, y, sz)| {
         format!(
-            r#"<span class="{k}" style="left:{x}%;top:{y}%;width:{sz}px;height:{sz}px;animation-delay:{:.2}s">{}</span>"#,
-            i as f64 * 0.37,
+            r#"<span class="{k}" style="left:{x}%;top:{y}%;width:{sz}px;height:{sz}px">{}</span>"#,
             icon(if *k == 's' { "sparkle" } else { "heart" })
         )
     })

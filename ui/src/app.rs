@@ -24,15 +24,18 @@ pub fn render() {
     fit_hero_title();
     update_sidebar();
     let (back, fwd) = st(|s| (!s.back.is_empty(), !s.forward.is_empty()));
-    set_style(&el("btn-back"), "opacity", if back { "1" } else { ".4" });
-    set_style(&el("btn-forward"), "opacity", if fwd { "1" } else { ".4" });
+    toggle(&el("btn-back"), "off", !back);
+    toggle(&el("btn-forward"), "off", !fwd);
     fix_list_window();
 }
 
+/// A new page opens at the top; the page being left remembers where it was scrolled.
 pub fn go(view: View, push: bool) {
+    let top = main_el().scroll_top() as f64;
     st(|s| {
         if push {
-            let cur = std::mem::take(&mut s.view);
+            let mut cur = std::mem::take(&mut s.view);
+            cur.scroll = top;
             s.back.push(cur);
             s.forward.clear();
         }
@@ -47,31 +50,40 @@ pub fn go_home() {
     go(v, true);
 }
 
+/// Draws the page that back / forward returned to, scrolled to where it was left.
+/// The scroll is set after drawing (the page before may have been shorter), then a
+/// long list draws the rows around that place.
+fn render_at(scroll: f64) {
+    render();
+    main_el().set_scroll_top(scroll as i32);
+    fix_list_window();
+}
+
 pub fn go_back() {
-    let moved = st(|s| match s.back.pop() {
-        Some(prev) => {
-            let cur = std::mem::replace(&mut s.view, prev);
-            s.forward.push(cur);
-            true
-        }
-        None => false,
+    let top = main_el().scroll_top() as f64;
+    let scroll = st(|s| {
+        let prev = s.back.pop()?;
+        let mut cur = std::mem::replace(&mut s.view, prev);
+        cur.scroll = top;
+        s.forward.push(cur);
+        Some(s.view.scroll)
     });
-    if moved {
-        render();
+    if let Some(scroll) = scroll {
+        render_at(scroll);
     }
 }
 
 pub fn go_forward() {
-    let moved = st(|s| match s.forward.pop() {
-        Some(next) => {
-            let cur = std::mem::replace(&mut s.view, next);
-            s.back.push(cur);
-            true
-        }
-        None => false,
+    let top = main_el().scroll_top() as f64;
+    let scroll = st(|s| {
+        let next = s.forward.pop()?;
+        let mut cur = std::mem::replace(&mut s.view, next);
+        cur.scroll = top;
+        s.back.push(cur);
+        Some(s.view.scroll)
     });
-    if moved {
-        render();
+    if let Some(scroll) = scroll {
+        render_at(scroll);
     }
 }
 
@@ -1447,11 +1459,16 @@ pub fn toggle_follow(uri: String) {
 
 // ---------- your own playlists ----------
 
-/// small pink dialog asking for a name (or a yes/no when `confirm_only`)
+/// small pink dialog asking for a name (or a yes/no when `confirm_only`).
+/// One at a time: while it is open, another call gets `None` at once (it would
+/// otherwise take over the buttons and leave the first caller waiting forever).
 pub async fn ask_name(title: &str, value: &str, ok: &str, confirm_only: bool, text: &str) -> Option<String> {
+    let boxed = el("askbox");
+    if !has_class(&boxed, "hidden") {
+        return None;
+    }
     let (tx, rx) = futures_channel::oneshot::channel::<Option<String>>();
     let tx = std::rc::Rc::new(std::cell::RefCell::new(Some(tx)));
-    let boxed = el("askbox");
     set_text(&el("ask-title"), title);
     set_text(&el("ask-text"), text);
     toggle(&el("ask-text"), "hidden", text.is_empty());
@@ -1459,8 +1476,15 @@ pub async fn ask_name(title: &str, value: &str, ok: &str, confirm_only: bool, te
     toggle(&inp, "hidden", confirm_only);
     inp.set_value(value);
     set_text(&el("ask-ok"), ok);
+    // deleting gets the red button
+    toggle(&el("ask-ok"), "danger", confirm_only && ok == "delete");
     remove_class(&boxed, "hidden");
-    if !confirm_only {
+    if confirm_only {
+        // nothing to type in: the keys go to "cancel", the harmless one
+        later(30, || {
+            let _ = html_el("ask-cancel").focus();
+        });
+    } else {
         let i = inp.clone();
         later(30, move || {
             let _ = i.focus();
@@ -1473,7 +1497,7 @@ pub async fn ask_name(title: &str, value: &str, ok: &str, confirm_only: bool, te
             add_class(&el("askbox"), "hidden");
             html_el("ask-ok").set_onclick(None);
             html_el("ask-cancel").set_onclick(None);
-            input("ask-input").set_onkeydown(None);
+            html_el("askbox").set_onkeydown(None);
             if let Some(tx) = tx.borrow_mut().take() {
                 let _ = tx.send(result);
             }
@@ -1490,20 +1514,35 @@ pub async fn ask_name(title: &str, value: &str, ok: &str, confirm_only: bool, te
         let done = done.clone();
         Closure::<dyn Fn()>::new(move || done(None))
     };
+    // Enter and Escape anywhere in the dialog (a yes/no has no text field to catch
+    // them), by the key's place on the keyboard
     let key_cb = {
         let done = done.clone();
-        Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| {
-            if e.key() == "Enter" {
-                html_el("ask-ok").click();
+        let tabbed = std::cell::Cell::new(false);
+        Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(move |e: web_sys::KeyboardEvent| match e.code().as_str() {
+            "Tab" => tabbed.set(true),
+            "Enter" | "NumpadEnter" => {
+                // someone who walked to "cancel" with Tab means cancel: the button takes it
+                if tabbed.get() && event_element(&e).is_some_and(|t| t.id() == "ask-cancel") {
+                    return;
+                }
+                // not also a press of the button that has the focus; and a key still
+                // held from the click that opened the dialog answers nothing
+                e.prevent_default();
+                if !e.repeat() {
+                    html_el("ask-ok").click();
+                }
             }
-            if e.key() == "Escape" {
-                done(None);
-            }
+            "Escape" => done(None),
+            // Space presses the button that has the focus: kept away from the app's own
+            // key handler, which would start or stop the music instead
+            "Space" => e.stop_propagation(),
+            _ => {}
         })
     };
     html_el("ask-ok").set_onclick(Some(ok_cb.as_ref().unchecked_ref()));
     html_el("ask-cancel").set_onclick(Some(cancel_cb.as_ref().unchecked_ref()));
-    inp.set_onkeydown(Some(key_cb.as_ref().unchecked_ref()));
+    html_el("askbox").set_onkeydown(Some(key_cb.as_ref().unchecked_ref()));
     let result = rx.await.unwrap_or(None);
     drop((ok_cb, cancel_cb, key_cb));
     result
@@ -1771,12 +1810,16 @@ fn sync_lyrics(pos: f64) {
             toggle(&p, "past", i < idx);
         }
         if let Some(line) = query(&root, &format!("p[data-line=\"{idx}\"]")) {
-            let top = line.unchecked_ref::<web_sys::HtmlElement>().offset_top() as f64
-                - if is_view { main.client_height() as f64 * 0.35 } else { root.client_height() as f64 * 0.3 };
+            // The line sits about a third down what scrolls (the page, or the side card).
+            // Measured on screen: the line's own "offset top" counts from whatever box
+            // happens to be its positioned parent, and that is not the scroller.
+            let (scroller, k): (&Element, f64) = if is_view { (&main, 0.35) } else { (&root, 0.3) };
+            let top = scroller.scroll_top() as f64
+                + (line.get_bounding_client_rect().top() - scroller.get_bounding_client_rect().top())
+                - scroller.client_height() as f64 * k;
             let opts = web_sys::ScrollToOptions::new();
             opts.set_top(top);
             opts.set_behavior(web_sys::ScrollBehavior::Smooth);
-            let scroller: &Element = if is_view { &main } else { &root };
             scroller.scroll_to_with_scroll_to_options(&opts);
         }
     }
@@ -1942,10 +1985,10 @@ pub async fn downscale(file: web_sys::File, max_w: f64) -> Option<String> {
 // ---------- sign-in / startup ----------
 
 pub fn logout() {
-    if !window().confirm_with_message("log out of femboy spotify? ♡").unwrap_or(false) {
-        return;
-    }
     spawn(async {
+        if ask_name("log out? ♡", "", "log out", true, "you can sign in again any time").await.is_none() {
+            return;
+        }
         if let Err(e) = invoke_unit("logout", json!({})).await {
             toast(e);
         }

@@ -19,6 +19,8 @@ use crate::util::*;
 
 thread_local! {
     static FRAME: Cell<u64> = const { Cell::new(0) };
+    /// the buddy was straightened for the Spotify look (where it does not move)
+    static BUDDY_STILL: Cell<bool> = const { Cell::new(false) };
 }
 
 /// 0..1..0 smoothly, over `period` seconds (like `ease-in-out alternate`).
@@ -77,15 +79,14 @@ fn frame() {
     let vibing = buddy.as_ref().is_some_and(|b| has_class(b, "vibing"));
     let dj = buddy.as_ref().is_some_and(|b| has_class(b, "dj"));
     let twitching = [0.0, 2.1, 4.3].iter().any(|o| twitch_at(t, *o).is_some());
-    // what's on screen right now of: beating hearts (sign-in cards), the update dot,
-    // spinners and the hopping star (while a page loads)
+    // what's on screen right now of: beating hearts (sign-in cards), the update dot
+    // and the hopping star (while a page loads)
     let shown = |sel: &str| -> Vec<Element> {
         doc_query_all(sel).into_iter().filter(|e| e.get_bounding_client_rect().width() > 0.0).collect()
     };
     let beating = shown(".login-heart, .bell-dot");
-    let spinning = shown(".spinner");
     let hopping = shown(".loading-art");
-    let lively = vibing || dj || twitching || !beating.is_empty() || !spinning.is_empty() || !hopping.is_empty();
+    let lively = vibing || dj || twitching || !beating.is_empty() || !hopping.is_empty();
     // the slow idle sway needs only 15 frames a second
     if !lively && n % 2 == 1 {
         return;
@@ -101,9 +102,6 @@ fn frame() {
             _ => 1.0,
         };
         set(e, "transform", &format!("scale({s:.3})"));
-    }
-    for e in &spinning {
-        set(e, "transform", &format!("rotate({:.1}deg)", 360.0 * ((t % 1.2) / 1.2)));
     }
     for e in &hopping {
         // a little hop with a tilt, once a second
@@ -122,7 +120,17 @@ fn frame() {
     }
 
     if let Some(b) = &buddy {
-        if let Some(img) = query(b, "img") {
+        // the Spotify look has plain headphones there: an icon, and icons stand still
+        let plain = crate::icons::plain();
+        if plain {
+            // left as it was when the look changed: straighten it, once
+            if !BUDDY_STILL.with(|c| c.replace(true)) {
+                if let Some(img) = query(b, "img") {
+                    set(&img, "transform", "");
+                }
+            }
+        } else if let Some(img) = query(b, "img") {
+            BUDDY_STILL.with(|c| c.set(false));
             let pressed = b.matches(":active").unwrap_or(false);
             let tf = if vibing {
                 let s = swing(t, if dj { 0.76 } else { 1.0 });
@@ -143,11 +151,21 @@ fn frame() {
             set(b, "--note-y", &format!("{:.1}px", 8.0 - 26.0 * e));
             set(b, "--note-r", &format!("{:.1}deg", 18.0 * e));
         }
-        if dj {
+        // the badge's glow breathes from its violet to the accent and back, in the
+        // look's own colours (the Spotify look's badge has no glow)
+        if dj && !plain {
             if let Some(badge) = query(b, ".onair") {
                 let s = swing(t, 2.4);
                 set(&badge, "--onair-blur", &format!("{:.1}px", 6.0 + 10.0 * s));
-                set(&badge, "--onair-glow", &format!("rgba({:.0}, {:.0}, {:.0}, {:.2})", 139.0 + 116.0 * s, 92.0 + 35.0 * s, 246.0 - 68.0 * s, 0.4 + 0.5 * s));
+                set(
+                    &badge,
+                    "--onair-glow",
+                    &format!(
+                        "color-mix(in srgb, color-mix(in srgb, var(--pink-2) {:.0}%, var(--dj)) {:.0}%, transparent)",
+                        100.0 * s,
+                        40.0 + 50.0 * s
+                    ),
+                );
             }
         }
     }
