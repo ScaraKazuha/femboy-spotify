@@ -17,7 +17,14 @@ pub const NO_DEVICE: &str = "no-spotify-device";
 // ---------- pages ----------
 
 pub fn render() {
-    if st(|s| s.view.name != "customize") {
+    let name = st(|s| {
+        // rearranging the home page ends when another page is opened
+        if s.view.name != "home" {
+            s.home_edit = false;
+        }
+        s.view.name.clone()
+    });
+    if name != "customize" {
         crate::customize::left();
     }
     let html = st(views::page_html);
@@ -280,40 +287,202 @@ pub fn set_home(shelves: Vec<Shelf>) {
             }
         }
         s.home = shelves;
-        s.view.name == "home"
+        // (the home page, or the "show all" page of one of the shelves)
+        s.view.name == "home" || s.view.name == "shelf"
     });
     if redraw {
         render();
     }
+    // a pinned playlist that is one of Spotify's has its picture from the shelves
+    if !crate::pages::side_pins().is_empty() {
+        render_side_thumbs();
+    }
 }
 
+/// The "show all" page of one of Spotify's shelves on the home page.
+pub fn open_shelf(title: String) {
+    let view = st(|s| {
+        let mut v = s.new_view("shelf");
+        v.title = title;
+        v
+    });
+    go(view, true);
+}
+
+// ---------- the home page's arrangement ----------
+
+/// Changes how the home page is arranged (`f` gets the arrangement and the
+/// sections the page has now), saves it and draws the home page again.
+fn change_home(f: impl FnOnce(&mut crate::state::HomeCfg, &[String])) {
+    let on_home = st(|s| {
+        let present = views::home_ids(s);
+        f(&mut s.home_cfg, &present);
+        s.home_cfg.save();
+        s.view.name == "home"
+    });
+    if on_home {
+        render();
+    }
+}
+
+/// "Rearrange home": the home page with a bar on every section that moves and
+/// hides it, until "done" is pressed or another page is opened.
+pub fn edit_home() {
+    let on_home = st(|s| {
+        s.home_edit = true;
+        s.view.name == "home"
+    });
+    if on_home { render() } else { go_home() }
+}
+
+pub fn done_home() {
+    st(|s| s.home_edit = false);
+    if st(|s| s.view.name == "home") {
+        render();
+    }
+}
+
+pub fn move_home_section(id: &str, up: bool) {
+    change_home(|cfg, present| cfg.nudge(present, id, up));
+}
+
+pub fn toggle_home_section(id: &str) {
+    // without its chips the page could not be switched back from "Playlists"
+    if id == "chips" {
+        st(|s| s.filter = "all".into());
+    }
+    change_home(|cfg, present| cfg.toggle_hidden(present, id));
+}
+
+/// How many playlists are quick tiles on the home page.
+pub fn set_home_tiles(n: u8) {
+    change_home(|cfg, _| cfg.tiles = n.min(crate::state::HOME_TILES_MAX));
+}
+
+/// Chooses the playlist the banner shows and plays ("": the app picks one again).
+pub fn set_home_hero(id: &str) {
+    let name = st(|s| s.playlists.iter().find(|p| p.id == id).map(|p| p.name.clone()));
+    if !id.is_empty() && name.is_none() {
+        return; // not a playlist of the library (any more)
+    }
+    change_home(|cfg, _| cfg.hero = id.to_string());
+    toast(match name {
+        Some(n) => format!("the banner plays {n} now ♡"),
+        None => "the banner picks its playlist itself again".into(),
+    });
+}
+
+// ---------- the now-playing side panel ----------
+
+/// Shows or hides the side panel (Spotify's "Now playing view" button) and
+/// remembers it for the next start, unless the Layout tab says not to.
+pub fn toggle_np_panel() {
+    let hidden = el("app").class_list().toggle("no-right").unwrap_or(false);
+    toggle(&el("btn-np"), "active", !hidden);
+    if store_get("npRemember", true) {
+        store_set("npPanel", &!hidden);
+    }
+}
+
+/// At start, before the first draw: the side panel as it was left.
+pub fn restore_np_panel() {
+    if store_get("npRemember", true) && !store_get("npPanel", true) {
+        add_class(&el("app"), "no-right");
+        remove_class(&el("btn-np"), "active");
+    }
+}
+
+/// The Layout tab's switch: remember the side panel between starts, or always
+/// start with it shown.
+pub fn set_np_remember(on: bool) {
+    store_set("npRemember", &on);
+    if on {
+        store_set("npPanel", &!has_class(&el("app"), "no-right"));
+    } else {
+        store_remove("npPanel");
+    }
+}
+
+/// Draws the sidebar's buttons that the Layout tab can reorder and hide (library,
+/// create, liked songs, queue, recently played and the pages of pages.rs) into
+/// `#side-nav`. Called at start, when that list changes and when an extension that
+/// has a page is switched.
+pub fn render_sidebar() {
+    let html: String = st(|s| {
+        crate::pages::sidebar()
+            .iter()
+            .filter(|e| !e.hidden)
+            .filter_map(|e| {
+                let (tip, icon) = crate::pages::side_button(s, &e.id)?;
+                Some(format!(r#"<button class="side-btn" data-nav="{}" title="{}" data-icon="{}"></button>"#, esc(&e.id), esc(tip), esc(icon)))
+            })
+            .collect()
+    });
+    let nav = el("side-nav");
+    nav.set_inner_html(&html);
+    hydrate(&nav);
+    update_sidebar();
+}
+
+/// Marks the sidebar button of the page on screen, and the thumbnail of the open playlist.
 pub fn update_sidebar() {
-    let (name, kind) = st(|s| (s.view.name.clone(), s.view.kind.clone()));
-    let active = match name.as_str() {
-        "library" => "library",
-        "queue" => "queue",
-        "recent" => "recent",
-        "customize" => "customize",
-        _ if kind == "liked" => "liked",
-        _ => "",
+    let (name, kind, id) = st(|s| (s.view.name.clone(), s.view.kind.clone(), s.view.id.clone()));
+    let buttons = doc_query_all(".side-btn[data-nav]");
+    // the button named like the page (the library, the queue, the history, the
+    // Customize page, a page of pages.rs); Liked Songs is a list page, known by its kind
+    let active = if buttons.iter().any(|b| attr(b, "data-nav").as_deref() == Some(name.as_str())) {
+        name.as_str()
+    } else if kind == "liked" {
+        "liked"
+    } else {
+        ""
     };
-    for b in doc_query_all(".side-btn[data-nav]") {
-        toggle(&b, "active", attr(&b, "data-nav").as_deref() == Some(active));
+    for b in &buttons {
+        toggle(b, "active", attr(b, "data-nav").as_deref() == Some(active));
+    }
+    for b in query_all(&el("side-thumbs"), "[data-playlist]") {
+        toggle(&b, "active", !id.is_empty() && attr(&b, "data-playlist").as_deref() == Some(id.as_str()));
     }
     toggle(&el("btn-home"), "on", name == "home");
     toggle(&el("btn-queue"), "active", name == "queue");
     toggle(&el("btn-lyrics"), "active", name == "lyrics");
 }
 
+/// The playlist thumbnails of the sidebar: the pinned ones first, then the library
+/// in its own order, as many as the Layout tab says.
 pub fn render_side_thumbs() {
+    let (count, pins) = (crate::pages::side_thumbs(), crate::pages::side_pins());
     let html: String = st(|s| {
-        s.playlists
-            .iter()
-            .take(12)
-            .map(|p| format!(r#"<button data-playlist="{}" title="{}"><img src="{}" alt=""></button>"#, esc(&p.id), esc(&p.name), views::img(&p.image)))
+        // (a pinned playlist that is not in the library now is looked for among
+        // Spotify's shelves; one that is nowhere has no picture to show and is left out)
+        let pinned = pins.iter().filter_map(|id| s.playlists.iter().find(|p| p.id == *id).or_else(|| s.home_items.get(id)));
+        let rest = s.playlists.iter().filter(|p| !pins.contains(&p.id));
+        pinned
+            .chain(rest)
+            .take(count)
+            .map(|p| {
+                format!(
+                    r#"<button{} data-playlist="{}" title="{}"><img src="{}" alt=""></button>"#,
+                    if p.id == s.view.id { r#" class="active""# } else { "" },
+                    esc(&p.id),
+                    esc(&p.name),
+                    views::img(&p.image)
+                )
+            })
             .collect()
     });
     el("side-thumbs").set_inner_html(&html);
+}
+
+/// Pins a playlist to the top of the sidebar's thumbnails, or lets it go again.
+pub fn toggle_pin(id: &str) {
+    match crate::pages::toggle_pin(id) {
+        Some(true) => toast("pinned to the sidebar ♡"),
+        Some(false) => toast("unpinned"),
+        None => return toast("that is a lot of pins: unpin one first~"),
+    }
+    render_side_thumbs();
+    crate::customize::redraw_tab("layout");
 }
 
 // ---------- now playing ----------
@@ -1661,6 +1830,15 @@ pub fn remove_playlist(p: Playlist) {
         }
         match invoke_unit("playlist_unfollow", json!({ "playlist": p.id })).await {
             Ok(()) => {
+                // a playlist that is gone is not kept among the sidebar's pins, nor
+                // as the one the home page's banner waits for at every start
+                crate::pages::forget_pin(&p.id);
+                st(|s| {
+                    if s.home_cfg.hero == p.id {
+                        s.home_cfg.hero.clear();
+                        s.home_cfg.save();
+                    }
+                });
                 reload_playlists().await;
                 toast(if own { "deleted" } else { "removed from Your Library" });
                 go_home();
@@ -2137,10 +2315,14 @@ async fn load_library() {
         Ok(p) => st(|s| s.playlists = p),
         Err(e) => toast(format!("couldn't load playlists: {e}")),
     }
+    // the answer is here (or will not come): an empty library is not "loading" any more
+    st(|s| s.library_loaded = true);
     render_side_thumbs();
     if st(|s| s.view.name == "home") {
         render();
     }
+    // (the Layout tab lists the playlists: opened before they arrived, it has none)
+    crate::customize::redraw_tab("layout");
     spawn(async {
         if let Ok(list) = invoke::<Vec<TrackItem>>("liked", json!({})).await {
             st(|s| {

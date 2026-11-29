@@ -267,6 +267,9 @@ img { display: block; }
   padding: 14px 0 10px;
 }
 
+/* the buttons the user can reorder and hide: they stand in the sidebar's own column
+   (a box of its own would change the spacing) */
+#side-nav { display: contents; }
 .side-btn {
   width: 52px;
   height: 52px;
@@ -297,7 +300,8 @@ img { display: block; }
   overflow-y: auto;
   scrollbar-width: none;
   min-height: 0;
-  padding: 2px 0;
+  /* (room at the sides for the ring around the open playlist) */
+  padding: 2px 4px;
 }
 .side-thumbs::-webkit-scrollbar { display: none; }
 .side-thumbs button {
@@ -309,6 +313,8 @@ img { display: block; }
   flex-shrink: 0;
 }
 .side-thumbs button:hover { transform: scale(1.06) rotate(-2deg); }
+/* the playlist that is open */
+.side-thumbs button.active { border-color: var(--pink-2); box-shadow: 0 0 0 2px var(--pink-soft); }
 .side-thumbs img { width: 100%; height: 100%; object-fit: cover; }
 
 /* ───────── main ───────── */
@@ -509,12 +515,18 @@ img { display: block; }
 .section-head .line { flex: 1; min-width: 48px; height: 2px; background: var(--line); position: relative; }
 .section-head .line .ico { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 22px; height: 22px; background: var(--panel-solid); padding: 0 2px; color: var(--plum); }
 
+/* (26px + a card's own 10px: the covers start under the first letter of the heading) */
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: 18px;
-  padding: 0 36px;
+  gap: 6px;
+  padding: 0 26px;
 }
+/* a Spotify shelf on the home page is one row: the cards that do not fit go into
+   rows of no height and are cut off ("show all" in the heading opens them all).
+   The 4px on top are room for a card that lifts under the pointer. */
+.cards.shelf { grid-template-rows: auto; grid-auto-rows: 0; row-gap: 0; overflow: hidden; padding-top: 4px; margin-top: -4px; }
+.section-head .shelf-all { margin-left: auto; flex-shrink: 0; font-weight: 600; font-size: 15px; color: var(--plum-2); white-space: nowrap; }
 .card-item {
   text-align: left;
   padding: 10px;
@@ -532,6 +544,32 @@ img { display: block; }
 }
 .card-item .t { margin-top: 8px; font-weight: 600; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-item .st { font-size: 14px; color: var(--plum-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* covers that are an icon: a page's card on the Library page, the "Recently played" tile */
+.card-item .cov.page-cov, .tile .tile-icon { display: grid; place-items: center; background: var(--art-grad); color: #fff; }
+.page-cov .ico { width: 44%; height: 44%; }
+.page-cov .ico.art { width: 62%; height: 62%; }
+.tile .tile-icon .ico { width: 30px; height: 30px; }
+.tile .tile-icon .ico.art { width: 44px; height: 44px; }
+
+/* the home page's sections can stand in any order: the tiles and the banner bring
+   no space above them (they used to follow the banner and the chips) */
+.main > .tiles:first-child, .hero + .tiles, .cards + .tiles { margin-top: 18px; }
+.tiles + .hero, .cards + .hero, .chips + .hero { margin-top: 18px; }
+
+/* the home page while it is rearranged: every section under a bar that moves and
+   hides it, the section itself not clickable; "done" floats at the bottom */
+.home-sec { border-top: 2px dashed var(--line-strong); }
+.home-sec:first-child { border-top: 0; }
+.home-bar { display: flex; align-items: center; gap: 6px; padding: 8px 36px; }
+.home-bar-name { flex: 1; min-width: 0; font-weight: 600; color: var(--plum-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-bar .icon-btn .ico { width: 20px; height: 20px; }
+.home-bar .chip { height: 30px; min-width: 66px; padding: 0 14px; font-size: 14px; }
+.home-bar .icon-btn:disabled, .cz-side .icon-btn:disabled { opacity: .3; cursor: default; pointer-events: none; }
+.home-sec-body { pointer-events: none; padding-bottom: 14px; }
+.home-sec.off .home-sec-body { opacity: .35; }
+.home-sec-body .cz-hint { margin-top: 0; }
+.home-done { position: sticky; bottom: 16px; z-index: 5; display: flex; justify-content: center; padding-top: 16px; pointer-events: none; }
+.home-done .chip { pointer-events: auto; height: 42px; padding: 0 28px; font-weight: 600; box-shadow: 0 6px 18px rgba(var(--shadow-rgb), .25); }
 
 /* list view */
 
@@ -1641,7 +1679,11 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 /* home, lists */
 [data-look="spotify"] .tile { background: rgba(255, 255, 255, .07); border: 0; box-shadow: none; border-radius: 4px; }
 [data-look="spotify"] .tile:hover { background: rgba(255, 255, 255, .2); }
-[data-look="spotify"] .tile img { border-right: 0; }
+[data-look="spotify"] .tile img, [data-look="spotify"] .tile .tile-art { border-right: 0; }
+[data-look="spotify"] .tile .tile-icon, [data-look="spotify"] .card-item .cov.page-cov { color: #b3b3b3; }
+[data-look="spotify"] .section-head .shelf-all { color: #b3b3b3; font-size: 14px; font-weight: 700; }
+[data-look="spotify"] .home-sec { border-top: 1px solid #2a2a2a; }
+[data-look="spotify"] .home-done .chip { background: #fff; color: #000; box-shadow: 0 8px 16px rgba(0, 0, 0, .5); }
 [data-look="spotify"] .card-item:hover { background: #1f1f1f; transform: none; }
 [data-look="spotify"] .card-item .cov, [data-look="spotify"] .tmain img { border: 0; }
 [data-look="spotify"] .section-head .line { display: none; }
@@ -1678,6 +1720,7 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 [data-look="spotify"] .hero-play::before, [data-look="spotify"] .hero-play::after { display: none; }
 [data-look="spotify"] .side-thumbs button { border: 0; border-radius: 4px; }
 [data-look="spotify"] .side-thumbs button:hover { transform: none; opacity: .8; }
+[data-look="spotify"] .side-thumbs button.active { box-shadow: 0 0 0 2px #fff; }
 [data-look="spotify"] .trow.menu-open { background: rgba(255, 255, 255, .1); }
 /* Liked Songs: the usual violet-blue cover with a white heart */
 [data-look="spotify"] .liked-cover {
@@ -1932,12 +1975,41 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 .cz-check { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-weight: 500; cursor: pointer; }
 .cz-check input { flex: 0 0 18px; width: 18px; height: 18px; margin: 0; accent-color: var(--pink-2); cursor: pointer; }
 
+/* the Layout tab: rows that are not one button but hold some (a sidebar button with
+   move up / move down / show-hide, a number with − and +, a list to choose from) */
+.cz-side:hover { background: color-mix(in srgb, var(--surface-hi) 60%, transparent); }
+.cz-side.off > .ico, .cz-side.off .cz-text { opacity: .45; }
+.cz-side .icon-btn { flex: 0 0 34px; }
+.cz-side .icon-btn .ico { width: 20px; height: 20px; }
+.cz-row > .cz-text + .ico { width: 18px; height: 18px; flex: 0 0 18px; }
+.cz-step { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.cz-step .icon-btn { font-size: 24px; font-weight: 600; line-height: 1; }
+.cz-step-n { min-width: 30px; text-align: center; font-weight: 600; font-size: 17px; font-variant-numeric: tabular-nums; }
+.cz-pin { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 10px; border: 2px solid var(--line-strong); object-fit: cover; background: var(--pink-soft); }
+.cz-row select {
+  height: 38px;
+  max-width: 46%;
+  padding: 0 10px;
+  border-radius: 12px;
+  border: 2px solid var(--line-strong);
+  background: var(--field);
+  color: var(--plum);
+  font: 500 15px var(--font);
+  outline: none;
+  cursor: pointer;
+}
+.cz-row select:focus { border-color: var(--pink-2); box-shadow: 0 0 0 4px var(--hover); }
+
 /* Lite mode (a switch under Labs): nothing small moves, and what would is not
    drawn at all (src/motion.rs stops working on it with the same switch) */
 html.lite .ears, html.lite .hero-deco { display: none; }
 
 [data-look="spotify"] .cz-card, [data-look="spotify"] .cz-row { background: #1f1f1f; border: 0; border-radius: 8px; }
 [data-look="spotify"] .cz-card:hover, [data-look="spotify"] .cz-row:hover { background: #2a2a2a; transform: none; }
+[data-look="spotify"] .cz-side:hover { background: #1f1f1f; }
+[data-look="spotify"] .cz-row select { border: 0; border-radius: 4px; background: #2a2a2a; color: #fff; }
+[data-look="spotify"] .cz-row select:focus { box-shadow: 0 0 0 2px #fff; }
+[data-look="spotify"] .cz-pin { border: 0; border-radius: 4px; }
 [data-look="spotify"] .cz-card.on { box-shadow: inset 0 0 0 2px #1ed760; }
 [data-look="spotify"] .cz-swatch, [data-look="spotify"] .cz-banner-now, [data-look="spotify"] .cz-mock { border: 0; border-radius: 4px; }
 [data-look="spotify"] .cz-pal-del { border: 0; background: #2a2a2a; color: #fff; }

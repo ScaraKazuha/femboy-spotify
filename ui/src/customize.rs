@@ -319,6 +319,125 @@ fn extensions_html(s: &State) -> String {
     )
 }
 
+/// A number with a button on each side (`data-cz="<action>:dec"` and `:inc`).
+/// A press shows the new number in place (`show_step`): the page is not drawn again.
+fn stepper_row(action: &str, value: usize, icon_name: &str, name: &str, desc: &str) -> String {
+    format!(
+        r#"<div class="cz-row cz-side">{}<span class="cz-text"><span class="cz-name">{}</span><span class="cz-desc">{}</span></span>
+      <span class="cz-step">
+        <button class="icon-btn small" data-cz="{action}:dec" data-tip="fewer" aria-label="fewer">−</button>
+        <b class="cz-step-n">{value}</b>
+        <button class="icon-btn small" data-cz="{action}:inc" data-tip="more" aria-label="more">+</button>
+      </span>
+    </div>"#,
+        icon(icon_name),
+        esc(name),
+        esc(desc),
+    )
+}
+
+/// The number a stepper shows, after one of its buttons (`el`) changed it.
+fn show_step(el: &Element, value: usize) {
+    if let Some(n) = el.parent_element().and_then(|p| query(&p, ".cz-step-n")) {
+        set_text(&n, &value.to_string());
+    }
+}
+
+/// The page was drawn again after one of its buttons was used: the keyboard goes
+/// back on the button, so Enter can move the same row once more. (Looked up by
+/// comparing, not by a selector: a shelf's title can hold any character.)
+fn focus_cz(cz: &str) {
+    let again = query_all(&main_el(), "[data-cz]").into_iter().find(|b| attr(b, "data-cz").as_deref() == Some(cz));
+    if let Some(b) = again {
+        let _ = b.unchecked_ref::<web_sys::HtmlElement>().focus();
+    }
+}
+
+/// The Layout tab: which buttons the sidebar has and in which order, its playlist
+/// thumbnails, and how the home page is put together.
+fn layout_html(s: &State) -> String {
+    // (a page whose extension is off has no row: it is offered nowhere)
+    let list = crate::pages::sidebar();
+    let buttons: Vec<_> = list.iter().filter_map(|e| crate::pages::side_button(s, &e.id).map(|(name, ico)| (e, name, ico))).collect();
+    let last = buttons.len().saturating_sub(1);
+    let off = |end: bool| if end { " disabled" } else { "" };
+    let side: String = buttons
+        .iter()
+        .enumerate()
+        .map(|(i, (e, name, ico))| {
+            let show = if e.hidden { "show" } else { "hide" };
+            format!(
+                r#"<div class="cz-row cz-side {cls}">{pic}<span class="cz-text"><span class="cz-name">{name}</span></span>
+        <button class="icon-btn small" data-cz="side-up:{id}" data-tip="move up" aria-label="move {name} up"{up_off}>{up}</button>
+        <button class="icon-btn small" data-cz="side-down:{id}" data-tip="move down" aria-label="move {name} down"{down_off}>{down}</button>
+        <button class="icon-btn small" data-cz="side-hide:{id}" data-tip="{show} in the sidebar" aria-label="{show} {name} in the sidebar">{eye}</button>
+      </div>"#,
+                cls = if e.hidden { "off" } else { "" },
+                pic = icon(ico),
+                name = esc(name),
+                id = esc(&e.id),
+                up_off = off(i == 0),
+                down_off = off(i == last),
+                up = icon("arrow-up"),
+                down = icon("arrow-down"),
+                eye = icon(if e.hidden { "eye-off" } else { "eye" }),
+            )
+        })
+        .collect();
+    let pins: String = crate::pages::side_pins()
+        .iter()
+        .map(|id| {
+            let p = s.playlists.iter().find(|p| p.id == *id).or_else(|| s.home_items.get(id));
+            format!(
+                r#"<div class="cz-row cz-side"><img class="cz-pin" src="{}" alt=""><span class="cz-text"><span class="cz-name">{}</span></span>
+        <button class="chip" data-cz="unpin:{}">unpin</button>
+      </div>"#,
+                p.map(|p| crate::views::img(&p.image)).unwrap_or_else(|| crate::views::PLACEHOLDER.into()),
+                esc(p.map(|p| p.name.as_str()).unwrap_or("a playlist that is not in your library now")),
+                esc(id),
+            )
+        })
+        .collect();
+    let pins = if pins.is_empty() {
+        r#"<p class="cz-hint">none yet: "Pin to sidebar" is in a playlist's ••• menu. Pinned playlists come first among the thumbnails.</p>"#.to_string()
+    } else {
+        format!(r#"<div class="cz-list">{pins}</div>"#)
+    };
+    let chosen = &s.home_cfg.hero;
+    let options: String = s
+        .playlists
+        .iter()
+        .map(|p| format!(r#"<option value="{}"{}>{}</option>"#, esc(&p.id), if p.id == *chosen { " selected" } else { "" }, esc(&p.name)))
+        .collect();
+    format!(
+        r#"{side_head}<div class="cz-list">{side}{thumbs}</div>
+    {pins_head}{pins}
+    {home_head}<div class="cz-list">
+      <button class="cz-row" data-cz="home:edit">{layout}<span class="cz-text"><span class="cz-name">Rearrange home</span><span class="cz-desc">move the home page's sections up and down, or hide them</span></span>{go}</button>
+      {tiles}
+      <label class="cz-row cz-side">{heart}<span class="cz-text"><span class="cz-name">Featured playlist</span><span class="cz-desc">what the banner shows and its play button plays</span></span>
+        <select id="cz-home-hero"><option value="">picked by the app</option>{options}</select>
+      </label>
+      {remember}
+    </div>"#,
+        side_head = section_head("Sidebar"),
+        thumbs = stepper_row("thumbs", crate::pages::side_thumbs(), "disc", "Playlist thumbnails", "how many playlists the sidebar shows under its buttons"),
+        pins_head = section_head("Pinned playlists"),
+        home_head = section_head("Home page"),
+        layout = icon("layout"),
+        go = icon("chevron-right"),
+        tiles = stepper_row("tiles", usize::from(s.home_cfg.tiles), "browse", "Quick tiles", "how many of your playlists are tiles at the top of the home page"),
+        heart = icon("heart"),
+        remember = switch_row(
+            "np-remember",
+            store_get("npRemember", true),
+            "np",
+            "Remember the now-playing panel",
+            "the side panel starts shown or hidden, the way you left it",
+        ),
+    )
+}
+
 /// The page. Its open tab is `v.tab`.
 pub fn html(s: &State, v: &View) -> String {
     let tabs: String = TABS
@@ -336,6 +455,7 @@ pub fn html(s: &State, v: &View) -> String {
         "themes" => themes_html(s),
         "extensions" => extensions_html(s),
         "snippets" => snippets::tab_html(s),
+        "layout" => layout_html(s),
         "backup" => backup::tab_html(s),
         _ => empty_html("coming soon~"),
     };
@@ -393,6 +513,53 @@ pub fn click(action: &str, arg: &str, el: &Element) {
         }
         ("snip" | "usnip" | "usnip-on" | "usnip-edit" | "usnip-del" | "usercss", _) => snippets::click(action, arg),
         ("backup", _) => backup::click(arg),
+        // a page's card on the Library page
+        ("page", id) => crate::pages::open(id),
+        // the Layout tab: the sidebar's buttons...
+        ("side-up" | "side-down", id) => {
+            crate::pages::move_side(id, action == "side-up");
+            app::render_sidebar();
+            redraw();
+            focus_cz(&format!("{action}:{id}"));
+        }
+        ("side-hide", id) => {
+            crate::pages::toggle_side(id);
+            app::render_sidebar();
+            redraw();
+            focus_cz(&format!("{action}:{id}"));
+        }
+        ("thumbs", "dec" | "inc") => {
+            let n = crate::pages::side_thumbs();
+            let n = if arg == "inc" { (n + 1).min(crate::pages::THUMBS_MAX) } else { n.saturating_sub(1) };
+            crate::pages::set_side_thumbs(n);
+            app::render_side_thumbs();
+            show_step(el, n);
+        }
+        // (app::toggle_pin draws the tab again)
+        ("unpin", id) => app::toggle_pin(id),
+        // ...and the home page, on the tab and on the home page while it is rearranged
+        ("home", "edit") => app::edit_home(),
+        ("home", "done") => app::done_home(),
+        ("home-up" | "home-down", id) => {
+            app::move_home_section(id, action == "home-up");
+            focus_cz(&format!("{action}:{id}"));
+        }
+        ("home-hide", id) => {
+            app::toggle_home_section(id);
+            focus_cz(&format!("{action}:{id}"));
+        }
+        ("tiles", "dec" | "inc") => {
+            let n = st(|s| s.home_cfg.tiles);
+            let n = if arg == "inc" { (n + 1).min(crate::state::HOME_TILES_MAX) } else { n.saturating_sub(1) };
+            app::set_home_tiles(n);
+            show_step(el, usize::from(n));
+        }
+        ("np-remember", _) => {
+            // (switched in place: nothing else on the page changes with it)
+            let on = attr(el, "aria-checked").as_deref() != Some("true");
+            let _ = el.set_attribute("aria-checked", if on { "true" } else { "false" });
+            app::set_np_remember(on);
+        }
         ("banner", "save") => app::save_banner(),
         ("banner", "reset") => app::reset_banner(),
         ("safe", _) => toggle_safe_mode(),
@@ -429,6 +596,10 @@ pub fn changed(el: &Element) {
     if el.id() == "cz-backup-file" {
         backup::file_picked(el);
     }
+    // the Layout tab's "featured playlist"
+    if el.id() == "cz-home-hero" {
+        app::set_home_hero(&el.unchecked_ref::<web_sys::HtmlSelectElement>().value());
+    }
 }
 
 /// An `input` event anywhere on the page (typing, or moving in a colour picker).
@@ -459,6 +630,14 @@ pub fn input(el: &Element) {
 /// Draws the page again if it is still the Customize page.
 pub fn redraw() {
     if st(|s| s.view.name == "customize") {
+        app::render();
+    }
+}
+
+/// Draws the page again if it is the Customize page with `tab` open (something that
+/// tab shows was changed from elsewhere: a playlist's menu, the home page).
+pub fn redraw_tab(tab: &str) {
+    if st(|s| s.view.name == "customize" && s.view.tab == tab) {
         app::render();
     }
 }

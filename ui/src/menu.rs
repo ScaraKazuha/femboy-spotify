@@ -369,9 +369,10 @@ pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<E
 /// history headers, next to the search tabs. What it offers depends on the page.
 pub fn open_list_menu(btn: Element) {
     // (the page without the lists a menu has no use for, see View::light)
-    let (v, playlist, saved_album, following, queued) = st(|s| {
+    let (v, playlist, saved_album, following, queued, on_shelf) = st(|s| {
         let p = s.playlists.iter().find(|x| x.id == s.view.id).cloned();
-        (s.view.light(), p, s.saved_albums.contains(&s.view.uri), s.followed.contains(&s.view.uri), !s.queue_uris.is_empty())
+        let on_shelf = s.home_items.contains_key(&s.view.id);
+        (s.view.light(), p, s.saved_albums.contains(&s.view.uri), s.followed.contains(&s.view.uri), !s.queue_uris.is_empty(), on_shelf)
     });
     let mut items = vec![];
     // (the queue page's songs are in the queue already)
@@ -400,6 +401,10 @@ pub fn open_list_menu(btn: Element) {
         items.push(item("link", "Copy link to artist", move || copy(link.clone(), "artist link")));
     }
     if v.kind == "playlist" {
+        // a thumbnail needs the playlist's picture: one from the library or from
+        // Spotify's shelves can be pinned (and one that is pinned can always be let go)
+        let pinned = crate::pages::side_pins().contains(&v.id);
+        let can_pin = pinned || playlist.is_some() || on_shelf;
         match playlist {
             Some(p) if p.owner == "you" => {
                 let p2 = p.clone();
@@ -415,6 +420,10 @@ pub fn open_list_menu(btn: Element) {
         }
         let link = format!("https://open.spotify.com/playlist/{}", v.id);
         items.push(Item::Sep);
+        if can_pin {
+            let id = v.id.clone();
+            items.push(item(if pinned { "pin-on" } else { "pin" }, if pinned { "Unpin" } else { "Pin to sidebar" }, move || app::toggle_pin(&id)));
+        }
         items.push(item("link", "Copy link to playlist", move || copy(link.clone(), "playlist link")));
     }
     if v.kind == "album" {
@@ -493,6 +502,36 @@ pub fn open_theme_menu(btn: Element) {
             sub("palette", "Palettes", palette_items),
             Item::Sep,
             with_on(item("sparkle", "Spotify (for normies)", || crate::theme::set("spotify")), c == "spotify"),
+        ],
+        At::Under(btn),
+        None,
+    );
+}
+
+/// The playlists the banner can feature: "picked by the app", then the library.
+fn feature_items() -> Vec<Item> {
+    let (playlists, chosen) = st(|s| (s.playlists.clone(), s.home_cfg.hero.clone()));
+    // (a choice that is no longer in the library counts as none, as on the banner)
+    let auto = !playlists.iter().any(|p| p.id == chosen);
+    let mut items = vec![with_on(item("", "Picked by the app", || app::set_home_hero("")), auto)];
+    if !playlists.is_empty() {
+        items.push(Item::Sep);
+    }
+    items.extend(playlists.into_iter().map(|p| {
+        let on = p.id == chosen;
+        with_on(item("", p.name, move || app::set_home_hero(&p.id)), on)
+    }));
+    items
+}
+
+/// The pen on the home page's banner: the banner itself (its picture and title are
+/// on the Themes tab), the order of the home page, and the playlist the banner plays.
+pub fn open_hero_menu(btn: Element) {
+    show(
+        vec![
+            item("pen", "Change banner…", || app::open_customize_tab("themes")),
+            item("layout", "Rearrange home", app::edit_home),
+            sub("heart", "Feature a playlist", feature_items),
         ],
         At::Under(btn),
         None,

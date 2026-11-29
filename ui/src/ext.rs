@@ -180,6 +180,10 @@ pub fn toggled(id: &str, on: bool) {
     if id == "lite" {
         crate::motion::set_lite(on);
     }
+    // an extension's page comes and goes with it: so does its sidebar button
+    if crate::pages::PAGES.iter().any(|p| p.ext == Some(id)) {
+        app::render_sidebar();
+    }
 }
 
 // ---------- cover colours ----------

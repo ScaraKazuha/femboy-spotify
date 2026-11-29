@@ -47,11 +47,9 @@
 
     <!-- ───────── left sidebar ───────── -->
     <nav class="sidebar panel">
-      <button class="side-btn" data-nav="library" title="your library" data-icon="library"></button>
-      <button class="side-btn" data-nav="search" title="create" data-icon="plus-circle"></button>
-      <button class="side-btn" data-nav="liked" title="liked songs" data-icon="heart"></button>
-      <button class="side-btn" data-nav="queue" title="queue" data-icon="bookmark"></button>
-      <button class="side-btn" data-nav="recent" title="recently played" data-icon="pie"></button>
+      <!-- library, create, liked songs, queue, recently played and the pages switched on
+           on the Layout tab: drawn by app::render_sidebar in the user's order -->
+      <div id="side-nav"></div>
       <button class="side-btn" data-nav="customize" title="customize ♡" data-icon="cat"></button>
       <div class="side-sep"></div>
       <div class="side-thumbs" id="side-thumbs"></div>

@@ -14,6 +14,7 @@ mod ext;
 mod icons;
 mod menu;
 mod motion;
+mod pages;
 mod prefs;
 mod snippets;
 mod spot_icons;
@@ -48,6 +49,9 @@ fn main() {
     let _ = window().add_event_listener_with_callback("resize", resize.as_ref().unchecked_ref());
     resize.forget();
 
+    // the sidebar's buttons in the user's order, and the side panel as it was left
+    app::render_sidebar();
+    app::restore_np_panel();
     let _ = el("avatar-img").set_attribute("src", views::NO_ARTIST);
     app::draw_volume(st(|s| s.volume));
     app::render_play_state();

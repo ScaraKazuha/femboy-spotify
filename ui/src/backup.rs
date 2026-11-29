@@ -22,9 +22,10 @@ use crate::css_safe::{MAX_SNIPPET, MAX_USER_CSS, clean};
 use crate::customize;
 use crate::ext;
 use crate::icons::icon;
+use crate::pages;
 use crate::prefs;
 use crate::snippets::{self, UserSnippet};
-use crate::state::State;
+use crate::state::{HOME_TILES_MAX, HomeCfg, State};
 use crate::theme::{self, Palette};
 use crate::util::*;
 use crate::views::section_head;
@@ -81,6 +82,11 @@ fn short(text: &str, max: usize) -> String {
     text.chars().filter(|c| !c.is_control()).take(max).collect::<String>().trim().to_string()
 }
 
+/// Does the text read as the id of a playlist (letters and digits, not long)?
+fn id_like(text: &str) -> bool {
+    !text.is_empty() && text.len() <= 64 && text.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
 /// The extension switches of a backup: only extensions this app has, and none that
 /// sends data to another site (`network` says so for an id; `None`: no such
 /// extension). Someone else's backup must not switch on something that tells a
@@ -113,7 +119,30 @@ fn checked(name: &str, raw: &str, online: &mut bool) -> Option<String> {
             let v: String = from_str(raw).ok()?;
             ["light", "dark", "auto", "spotify"].contains(&v.as_str()).then(|| to_string(&v).ok())?
         }
-        "themeTouched" | "bannerOn" => to_string(&from_str::<bool>(raw).ok()?).ok(),
+        "themeTouched" | "bannerOn" | "npPanel" | "npRemember" => to_string(&from_str::<bool>(raw).ok()?).ok(),
+        // the Layout tab: only buttons this app has, numbers within their limits,
+        // ids that read as ids, names of a modest length
+        "sidebar" => to_string(&pages::fit_sidebar(from_str(raw).ok()?)).ok(),
+        "sideThumbs" => {
+            let n: usize = from_str(raw).ok()?;
+            (n <= pages::THUMBS_MAX).then(|| to_string(&n).ok())?
+        }
+        "sidePins" => {
+            let ids: Vec<String> = from_str(raw).ok()?;
+            let ids: Vec<String> = ids.into_iter().filter(|id| id_like(id)).take(pages::PINS_MAX).collect();
+            to_string(&ids).ok()
+        }
+        "home" => {
+            let cfg: HomeCfg = from_str(raw).ok()?;
+            let names = |list: Vec<String>| -> Vec<String> { list.iter().map(|n| short(n, 120)).filter(|n| !n.is_empty()).take(80).collect() };
+            let cfg = HomeCfg {
+                order: names(cfg.order),
+                hidden: names(cfg.hidden),
+                tiles: cfg.tiles.min(HOME_TILES_MAX),
+                hero: if id_like(&cfg.hero) { cfg.hero } else { String::new() },
+            };
+            to_string(&cfg).ok()
+        }
         "banner" => {
             // a picture written into the text itself, never an address to fetch
             // (it is put into a `url('...')`: see app::apply_banner)
@@ -260,7 +289,7 @@ pub fn restore(text: String) {
         if let Err(e) = read(&text) {
             return toast(e);
         }
-        let what = "your look, palettes, extensions, snippets and custom CSS are replaced by the ones in the backup";
+        let what = "your look, palettes, extensions, snippets, layout and custom CSS are replaced by the ones in the backup";
         if app::ask_name("restore this backup?", "", "restore", true, what).await.is_none() {
             return;
         }
@@ -277,9 +306,9 @@ pub fn restore(text: String) {
 fn reset(all: bool) {
     spawn(async move {
         let what = if all {
-            "the look, palettes, banner, extensions, snippets and custom CSS go back to stock, and your bin, bookmarks, play history and ratings are deleted. Your login, your volume and everything in your Spotify account stay."
+            "the look, palettes, banner, extensions, snippets, layout and custom CSS go back to stock, and your bin, bookmarks, play history and ratings are deleted. Your login, your volume and everything in your Spotify account stay."
         } else {
-            "the look, palettes, banner, extensions, snippets and custom CSS go back to stock. Your login, your volume, everything in your Spotify account and your bin, bookmarks, play history and ratings stay."
+            "the look, palettes, banner, extensions, snippets, layout and custom CSS go back to stock. Your login, your volume, everything in your Spotify account and your bin, bookmarks, play history and ratings stay."
         };
         if app::ask_name("reset everything?", "", "reset", true, what).await.is_none() {
             return;
@@ -352,7 +381,7 @@ pub fn file_picked(el: &Element) {
 pub fn tab_html(s: &State) -> String {
     format!(
         r#"{backup}<div class="cz-form">
-      <p class="cz-hint">your look, palettes, banner title, extensions, snippets and custom CSS as one text. Your login is never in it.</p>
+      <p class="cz-hint">your look, palettes, banner title, extensions, snippets, layout and custom CSS as one text. Your login is never in it.</p>
       <label class="cz-check"><input type="checkbox" id="cz-backup-banner">include my banner picture (it makes the backup large)</label>
       <div class="custom-actions">
         <button class="chip icon-chip" data-cz="backup:copy">{export}copy backup</button>
@@ -474,6 +503,36 @@ mod tests {
         let mut online = false;
         assert!(checked("banner", "\"data:image/jpeg;base64,AAAA\"", &mut online).is_some());
         assert!(checked("banner", "\"data:image/png,x') url(https://tracker.example\"", &mut online).is_none());
+    }
+
+    #[test]
+    fn the_layout_comes_back_tidied() {
+        let text = backup(
+            json!({
+                "sidebar": "[{\"id\":\"recent\",\"hidden\":false},{\"id\":\"<img>\",\"hidden\":false},{\"id\":\"queue\",\"hidden\":true}]",
+                "sideThumbs": "3", "sidePins": "[\"pl2\",\"../x\",\"a b\"]",
+                "home": "{\"order\":[\"tiles\",\"hero\",\"shelf:Made For you\\n\"],\"hidden\":[\"chips\"],\"tiles\":200,\"hero\":\"not an id!\"}",
+                "npPanel": "false", "npRemember": "\"yes\"",
+            }),
+            "",
+        );
+        let r = read(&text).unwrap();
+        // (npRemember is not yes or no: left out)
+        assert_eq!(r.refused, 1);
+        let side: Vec<pages::SideEntry> = serde_json::from_str(value(&r, "sidebar").unwrap()).unwrap();
+        let ids: Vec<&str> = side.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids[..5], ["recent", "queue", "library", "create", "liked"]);
+        assert!(side[1].hidden && !side[0].hidden);
+        assert_eq!(value(&r, "sideThumbs"), Some("3"));
+        assert_eq!(value(&r, "sidePins"), Some("[\"pl2\"]"));
+        let home: HomeCfg = serde_json::from_str(value(&r, "home").unwrap()).unwrap();
+        assert_eq!(home.order, ["tiles", "hero", "shelf:Made For you"]);
+        assert_eq!((home.hidden.len(), home.tiles, home.hero.as_str()), (1, HOME_TILES_MAX, ""));
+        assert_eq!(value(&r, "npPanel"), Some("false"));
+        // a number of thumbnails the sidebar cannot show is left out
+        let mut online = false;
+        assert!(checked("sideThumbs", "4000", &mut online).is_none());
+        assert!(checked("sideThumbs", "-1", &mut online).is_none());
     }
 
     #[test]

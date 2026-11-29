@@ -345,10 +345,21 @@ pub fn rows_html(s: &State, shown: &[TrackItem]) -> String {
 
 // ---------- pages ----------
 
+/// The playlist the user chose for the banner (the pen's menu, the Layout tab),
+/// while it is in the library.
+fn chosen_hero(s: &State) -> Option<&Playlist> {
+    let id = &s.home_cfg.hero;
+    if id.is_empty() {
+        return None;
+    }
+    s.playlists.iter().find(|p| p.id == *id)
+}
+
+/// The playlist the banner shows and its button plays: the chosen one, else
+/// "Boykisser Mix" when there is one, else the first of the library.
 pub fn featured_playlist(s: &State) -> Option<Playlist> {
-    s.playlists
-        .iter()
-        .find(|p| p.name.to_lowercase().contains("boykisser"))
+    chosen_hero(s)
+        .or_else(|| s.playlists.iter().find(|p| p.name.to_lowercase().contains("boykisser")))
         .or_else(|| s.playlists.first())
         .cloned()
 }
@@ -357,34 +368,41 @@ fn hero_html(s: &State) -> String {
     // (the picture itself is the CSS variable --banner, see app::apply_banner)
     let custom: bool = store_get("bannerOn", false);
     let banner_title: String = store_get("bannerTitle", String::new());
-    // default look: the Boykisser Mix artwork (title & play button are painted into the picture)
-    if !custom && banner_title.is_empty() {
-        let name = featured_playlist(s).map(|p| p.name).unwrap_or_else(|| "Liked Songs".into());
+    let featured = featured_playlist(s);
+    // a playlist was chosen for the banner. (Until the library is here nobody knows
+    // whether it still exists: it counts as chosen, so the painted banner below
+    // does not show for a moment at every start.)
+    let chose = !s.home_cfg.hero.is_empty() && (!s.library_loaded || chosen_hero(s).is_some());
+    // default look: the Boykisser Mix artwork (title & play button are painted into
+    // the picture), only while nothing says the banner is about something else
+    if !custom && banner_title.is_empty() && !chose {
+        let name = featured.map(|p| p.name).unwrap_or_else(|| "Liked Songs".into());
         return format!(
             r#"<section class="hero art-hero" style="background-image:url('art/boykisser-banner.jpg')">
       <button class="art-play" id="hero-play" title="play {}">{}</button>
-      <button class="icon-btn hero-edit" id="hero-edit" title="customize banner">{}</button>
+      <button class="icon-btn hero-edit" id="hero-edit" title="banner and home page">{}</button>
     </section>"#,
             esc(&name),
             icon("play"),
             icon("pen")
         );
     }
-    let title = if banner_title.is_empty() {
-        s.playlists.first().map(|p| p.name.clone()).unwrap_or_else(|| "Liked Songs".into())
-    } else {
-        banner_title.clone()
+    // everything else says what the play button plays: the featured playlist's
+    // name (unless a title was typed), its song count and its cover
+    let playing = match &featured {
+        Some(p) => p.name.clone(),
+        None if s.library_loaded => "Liked Songs".into(),
+        // (not known yet: no name is better than a wrong one for a second)
+        None => String::new(),
     };
-    let pl = s.playlists.first();
+    let title = if banner_title.is_empty() { playing.clone() } else { banner_title.clone() };
     let art = if custom {
         r#"<div class="hero-art"></div>"#.to_string()
     } else {
-        let covers: Vec<&Playlist> = s.playlists.iter().filter(|p| p.image.is_some()).take(2).collect();
-        let small = covers
-            .get(1)
-            .map(|p| format!(r#"<div class="sticker small" style="background-image:url('{}')"></div>"#, img(&p.image)))
-            .unwrap_or_default();
-        let big_img = covers.first().map(|p| img(&p.image)).unwrap_or_else(|| PLACEHOLDER.into());
+        // the big sticker is the featured playlist's cover, the small one another playlist's
+        let other = s.playlists.iter().find(|p| p.image.is_some() && featured.as_ref().is_none_or(|f| f.id != p.id));
+        let small = other.map(|p| format!(r#"<div class="sticker small" style="background-image:url('{}')"></div>"#, img(&p.image))).unwrap_or_default();
+        let big_img = featured.as_ref().map(|p| img(&p.image)).unwrap_or_else(|| PLACEHOLDER.into());
         format!(r#"<div class="hero-stickers">{small}<div class="sticker big" style="background-image:url('{big_img}')"></div></div>"#)
     };
     let deco: String = [
@@ -399,7 +417,7 @@ fn hero_html(s: &State) -> String {
         )
     })
     .collect();
-    let sub = match pl {
+    let sub = match &featured {
         Some(p) if banner_title.is_empty() => format!("{} songs", p.total),
         _ => String::new(),
     };
@@ -410,13 +428,14 @@ fn hero_html(s: &State) -> String {
     <div class="hero-content">
       <h1 class="hero-title">{}</h1>
       <div class="hero-row">
-        <button class="hero-play" id="hero-play" title="play">{}</button>
+        <button class="hero-play" id="hero-play" title="play {}">{}</button>
         <span class="hero-sub">{sub}</span>
       </div>
     </div>
-    <button class="icon-btn hero-edit" id="hero-edit" title="customize banner">{}</button>
+    <button class="icon-btn hero-edit" id="hero-edit" title="banner and home page">{}</button>
   </section>"#,
         esc(&title),
+        esc(&playing),
         icon("play"),
         icon("pen")
     )
@@ -452,47 +471,196 @@ fn home_card_html(p: &ShelfItem) -> String {
     )
 }
 
-fn home_html(s: &State) -> String {
-    let chips: String = [("all", "All"), ("playlists", "Playlists"), ("liked", "Liked"), ("recent", "Recent")]
-        .iter()
-        .map(|(k, l)| format!(r#"<button class="chip {}" data-filter="{k}">{l}</button>"#, if s.filter == *k { "active" } else { "" }))
-        .collect();
-    let mut tiles = vec![
-        r#"<button class="tile" data-open="liked"><img class="tile-art liked-cover" src="art/icons/liked-cover.png" alt=""><span>Liked Songs</span></button>"#.to_string(),
-        r#"<button class="tile" data-open="dj" title="Spotify DJ"><img class="dj-art" src="art/headphones.png" alt=""><span>DJ X</span></button>"#.to_string(),
-    ];
-    tiles.extend(s.playlists.iter().take(6).map(|p| {
-        format!(r#"<button class="tile" data-playlist="{}"><img src="{}" alt=""><span>{}</span></button>"#, esc(&p.id), img(&p.image), esc(&p.name))
-    }));
-    let cards: String = if s.filter == "playlists" {
-        s.playlists.iter().map(card_html).collect()
-    } else {
-        s.playlists.iter().skip(6).map(card_html).collect()
-    };
+/// How many cards of a Spotify shelf the home page shows: one row (the CSS hides
+/// what does not fit in it). "show all" opens the rest.
+const SHELF_ROW: usize = 8;
+
+/// Spotify's shelves, one per title: the title is the name a shelf is known by
+/// (in the saved arrangement of the home page, and by its "show all" page).
+fn shelves(s: &State) -> Vec<&Shelf> {
+    let mut list: Vec<&Shelf> = Vec::new();
+    for sh in &s.home {
+        if !list.iter().any(|x| x.title == sh.title) {
+            list.push(sh);
+        }
+    }
+    list
+}
+
+/// The sections the home page has now, in their usual order (state::HomeCfg keeps
+/// the user's order of these names).
+pub fn home_ids(s: &State) -> Vec<String> {
+    let mut ids: Vec<String> = vec!["hero".into(), "chips".into(), "tiles".into()];
     // Spotify's own shelves: Daily Mixes, Release Radar, top mixes... (from the built-in player)
-    let shelves: String = if s.filter == "all" {
-        s.home
-            .iter()
-            .map(|sh| format!(r#"{}<div class="cards shelf">{}</div>"#, section_head(&sh.title), sh.items.iter().map(home_card_html).collect::<String>()))
-            .collect()
+    ids.extend(shelves(s).iter().map(|sh| format!("shelf:{}", sh.title)));
+    ids.push("playlists".into());
+    ids
+}
+
+/// What a section of the home page is called in its edit bar.
+fn home_section_name(id: &str) -> &str {
+    match id {
+        "hero" => "Banner",
+        "chips" => "Filter chips",
+        "tiles" => "Quick tiles",
+        "playlists" => "Your playlists",
+        _ => id.strip_prefix("shelf:").unwrap_or(id),
+    }
+}
+
+/// One shelf on the home page: its heading with "show all", and one row of its cards.
+fn shelf_html(sh: &Shelf) -> String {
+    format!(
+        r#"<div class="section-head"><h2>{title}</h2><div class="line">{heart}</div><button class="alink shelf-all" data-shelf="{title}">show all</button></div>
+    <div class="cards shelf">{cards}</div>"#,
+        title = esc(&sh.title),
+        heart = icon("heart"),
+        cards = sh.items.iter().take(SHELF_ROW).map(home_card_html).collect::<String>(),
+    )
+}
+
+/// The "show all" page of a shelf (`v.title`): every card of it.
+fn shelf_page_html(s: &State, v: &View) -> String {
+    let Some(sh) = s.home.iter().find(|sh| sh.title == v.title) else {
+        // (Spotify sends the shelves again from time to time, under new titles)
+        return empty_html("Spotify took this shelf away~");
+    };
+    format!(
+        r#"<div class="list-head"><div>
+      <div class="list-kind">from Spotify</div>
+      <h1 class="list-title" style="font-size:{size}px">{title}</h1>
+      <div class="list-meta">{n} playlists</div>
+    </div></div>
+    <div class="cards">{cards}</div>"#,
+        size = if sh.title.chars().count() > 24 { 40 } else { 60 },
+        title = esc(&sh.title),
+        n = sh.items.len(),
+        cards = sh.items.iter().map(home_card_html).collect::<String>(),
+    )
+}
+
+/// The home page: its sections in the user's order, without the ones that are
+/// hidden. While it is rearranged (`State::home_edit`) every section is there
+/// (a hidden one dimmed) under a bar that moves and hides it.
+fn home_html(s: &State) -> String {
+    let cfg = &s.home_cfg;
+    let edit = s.home_edit;
+    // the "Playlists" chip leaves only the playlists (not while the page is rearranged)
+    let all = edit || s.filter == "all";
+    // the playlists that are quick tiles are not listed a second time below
+    let as_tiles = if all && !cfg.is_hidden("tiles") { usize::from(cfg.tiles) } else { 0 };
+    let section = |id: &str| -> String {
+        match id {
+            "hero" => hero_html(s),
+            "chips" => {
+                let chips: String = [("all", "All"), ("playlists", "Playlists")]
+                    .iter()
+                    .map(|(k, l)| format!(r#"<button class="chip {}" data-filter="{k}">{l}</button>"#, if s.filter == *k { "active" } else { "" }))
+                    .collect();
+                format!(r#"<div class="chips">{chips}</div>"#)
+            }
+            "tiles" if all => {
+                // (a drawing of its own when one is dropped in, like the other covers)
+                let recent_art = if !crate::icons::plain() && crate::icons::has_art("recent-cover") {
+                    r#"<img class="tile-art" src="art/icons/recent-cover.png" alt="">"#.to_string()
+                } else {
+                    format!(r#"<div class="tile-art tile-icon">{}</div>"#, icon("pie"))
+                };
+                let mut tiles = vec![
+                    r#"<button class="tile" data-open="liked"><img class="tile-art liked-cover" src="art/icons/liked-cover.png" alt=""><span>Liked Songs</span></button>"#.to_string(),
+                    r#"<button class="tile" data-open="dj" title="Spotify DJ"><img class="dj-art" src="art/headphones.png" alt=""><span>DJ X</span></button>"#.to_string(),
+                    format!(r#"<button class="tile" data-open="recent">{recent_art}<span>Recently played</span></button>"#),
+                ];
+                tiles.extend(s.playlists.iter().take(usize::from(cfg.tiles)).map(|p| {
+                    format!(r#"<button class="tile" data-playlist="{}"><img src="{}" alt=""><span>{}</span></button>"#, esc(&p.id), img(&p.image), esc(&p.name))
+                }));
+                format!(r#"<div class="tiles">{}</div>"#, tiles.join(""))
+            }
+            "playlists" => {
+                let cards: String = s.playlists.iter().skip(as_tiles).map(card_html).collect();
+                if cards.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{cards}</div>"#, section_head("Your playlists")) }
+            }
+            _ if all => {
+                let title = id.strip_prefix("shelf:").unwrap_or_default();
+                shelves(s).into_iter().find(|sh| sh.title == title).map(shelf_html).unwrap_or_default()
+            }
+            _ => String::new(),
+        }
+    };
+    let secs: Vec<(String, String)> = cfg
+        .sorted(home_ids(s))
+        .into_iter()
+        .filter(|id| edit || !cfg.is_hidden(id))
+        .map(|id| {
+            let html = section(&id);
+            (id, html)
+        })
+        .collect();
+    let body: String = if edit {
+        let last = secs.len().saturating_sub(1);
+        secs.iter().enumerate().map(|(i, (id, html))| home_edit_section(id, html, cfg.is_hidden(id), i == 0, i == last)).collect()
+    } else {
+        secs.into_iter().map(|(_, html)| html).collect()
+    };
+    // an empty library: still on its way, or really empty
+    let tail = if !s.playlists.is_empty() {
+        String::new()
+    } else if s.library_loaded {
+        empty_html("no playlists yet~ make one with +")
+    } else {
+        loading_html("loading your library...")
+    };
+    let done = if edit {
+        format!(
+            r#"<div class="home-done"><button class="chip" data-cz="home:done">{}</button></div>"#,
+            if crate::icons::plain() { "done" } else { "done ♡" }
+        )
     } else {
         String::new()
     };
+    format!("{body}{tail}{done}")
+}
+
+/// A section of the home page while the page is rearranged: a bar with its name
+/// and the buttons that move and hide it, then the section itself (`inert`
+/// meanwhile: neither the mouse nor the Tab key reaches the buttons in it, so
+/// nothing in it opens another page; dimmed when it is hidden).
+fn home_edit_section(id: &str, html: &str, hidden: bool, first: bool, last: bool) -> String {
+    let name = esc(home_section_name(id));
+    let id = esc(id);
+    let off = |end: bool| if end { " disabled" } else { "" };
     format!(
-        r#"{hero}
-    <div class="chips">{chips}</div>
-    {tiles}
-    {shelves}
-    {cards}
-    {loading}"#,
-        hero = hero_html(s),
-        tiles = if s.filter == "all" { format!(r#"<div class="tiles">{}</div>"#, tiles.join("")) } else { String::new() },
-        cards = if cards.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{cards}</div>"#, section_head("Your playlists")) },
-        loading = if s.playlists.is_empty() { loading_html("loading your library...") } else { String::new() },
+        r#"<div class="home-sec {cls}">
+      <div class="home-bar"><span class="home-bar-name">{name}</span>
+        <button class="icon-btn small" data-cz="home-up:{id}" data-tip="move up" aria-label="move {name} up"{up_off}>{up}</button>
+        <button class="icon-btn small" data-cz="home-down:{id}" data-tip="move down" aria-label="move {name} down"{down_off}>{down}</button>
+        <button class="chip" data-cz="home-hide:{id}">{toggle}</button>
+      </div>
+      <div class="home-sec-body" inert>{body}</div>
+    </div>"#,
+        cls = if hidden { "off" } else { "" },
+        up_off = off(first),
+        down_off = off(last),
+        up = icon("arrow-up"),
+        down = icon("arrow-down"),
+        toggle = if hidden { "show" } else { "hide" },
+        body = if html.is_empty() { r#"<p class="cz-hint">nothing in it right now</p>"# } else { html },
     )
 }
 
 fn library_html(s: &State) -> String {
+    // the pages parts of the app added (pages.rs): a card each, opened by customize::click
+    let pages: String = crate::pages::offered(s)
+        .iter()
+        .map(|p| {
+            format!(
+                r#"<button class="card-item" data-cz="page:{}"><div class="cov page-cov">{}</div><div class="t">{}</div><div class="st">page</div></button>"#,
+                esc(p.id),
+                icon(p.icon),
+                esc(p.title),
+            )
+        })
+        .collect();
     format!(
         r#"<div class="list-head"><div>
       <div class="list-kind">library</div>
@@ -503,6 +671,7 @@ fn library_html(s: &State) -> String {
       <button class="card-item" id="create-playlist"><img class="cov" src="art/icons/create.png" alt=""><div class="t">Create playlist</div><div class="st">a new one, just yours</div></button>
       <button class="card-item" data-open="liked"><img class="cov liked-cover" src="art/icons/liked-cover.png" alt=""><div class="t">Liked Songs</div><div class="st">♡</div></button>
       <button class="card-item" data-open="dj"><img class="cov dj-art" src="art/headphones.png" alt=""><div class="t">DJ X</div><div class="st">Spotify DJ ♪</div></button>
+      {pages}
       {}
     </div>"#,
         s.playlists.len(),
@@ -862,8 +1031,10 @@ pub fn page_html(s: &mut State) -> String {
         "artist" => artist_html(s, &v),
         "search" => search_html(s, &v),
         "recent" => recent_html(s, &v),
+        "shelf" => shelf_page_html(s, &v),
         "customize" => crate::customize::html(s, &v),
-        _ => String::new(),
+        // a page some part of the app added (see pages.rs)
+        _ => crate::pages::html(s, &v).unwrap_or_default(),
     };
     s.view = v;
     html

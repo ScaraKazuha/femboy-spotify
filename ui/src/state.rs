@@ -3,8 +3,10 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use crate::types::*;
-use crate::util::{now_ms, store_get};
+use crate::util::{now_ms, store_get, store_set};
 
 /// How many pages "back" remembers, and "forward". (A page holds its list of songs.)
 pub const HISTORY_MAX: usize = 30;
@@ -16,7 +18,8 @@ const CACHE_MAX: usize = 4000;
 #[derive(Clone, Default)]
 pub struct View {
     pub seq: u64,
-    /// home | library | list | artist | search | recent | queue | lyrics | customize
+    /// home | library | list | artist | search | recent | queue | lyrics | customize |
+    /// shelf (all of one Spotify shelf, named by `title`) | the id of a page in pages.rs
     pub name: String,
     /// list kinds: liked | playlist | album | radio | search
     pub kind: String,
@@ -91,6 +94,96 @@ impl View {
             albums: Vec::new(),
             singles: Vec::new(),
             cards: None,
+        }
+    }
+}
+
+/// The most playlists the home page shows as quick tiles.
+pub const HOME_TILES_MAX: u8 = 12;
+/// How many it shows until the Layout tab says otherwise. With the three tiles that
+/// are always there (Liked Songs, DJ X, Recently played) that is two full rows of four.
+pub const HOME_TILES_DEFAULT: u8 = 5;
+/// How many section ids the home arrangement remembers. Spotify's shelves come and
+/// go under new titles; past this, the ones that are not on the page now are let go.
+const HOME_IDS_MAX: usize = 80;
+
+/// How the home page is arranged (store key "home"). Its sections are named
+/// hero | chips | tiles | playlists | shelf:<title of a Spotify shelf>.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HomeCfg {
+    /// the sections in the order they are drawn; one that is not listed keeps its
+    /// usual place, after the listed ones
+    pub order: Vec<String>,
+    pub hidden: Vec<String>,
+    /// how many playlists are quick tiles (0 to `HOME_TILES_MAX`)
+    pub tiles: u8,
+    /// the id of the playlist the banner shows and plays ("": the app picks one)
+    pub hero: String,
+}
+
+impl Default for HomeCfg {
+    fn default() -> Self {
+        HomeCfg { order: vec![], hidden: vec![], tiles: HOME_TILES_DEFAULT, hero: String::new() }
+    }
+}
+
+impl HomeCfg {
+    pub fn load() -> Self {
+        let mut cfg: HomeCfg = store_get("home", HomeCfg::default());
+        cfg.tiles = cfg.tiles.min(HOME_TILES_MAX);
+        cfg
+    }
+
+    pub fn save(&self) {
+        store_set("home", self);
+    }
+
+    pub fn is_hidden(&self, id: &str) -> bool {
+        self.hidden.iter().any(|h| h == id)
+    }
+
+    /// `ids` (the sections there are now, in their usual order) in the order the
+    /// home page draws them.
+    pub fn sorted(&self, mut ids: Vec<String>) -> Vec<String> {
+        // (a stable sort: the sections the order does not name stay as they came)
+        ids.sort_by_key(|id| self.order.iter().position(|o| o == id).unwrap_or(usize::MAX));
+        ids
+    }
+
+    /// Moves the section `id` one place up or down among `present` (the sections
+    /// there are now). A section that is not here now (a shelf Spotify did not send
+    /// this time) keeps its place in the saved order.
+    pub fn nudge(&mut self, present: &[String], id: &str, up: bool) {
+        let shown = self.sorted(present.to_vec());
+        let Some(from) = shown.iter().position(|x| x == id) else { return };
+        let to = if up { from.checked_sub(1) } else { Some(from + 1).filter(|t| *t < shown.len()) };
+        let Some(to) = to else { return };
+        // the saved order learns every section on the page, as they stand on it...
+        for sec in &shown {
+            if !self.order.contains(sec) {
+                self.order.push(sec.clone());
+            }
+        }
+        // ...and the two neighbours change places in it
+        let place = |order: &[String], sec: &String| order.iter().position(|o| o == sec);
+        if let (Some(a), Some(b)) = (place(&self.order, &shown[from]), place(&self.order, &shown[to])) {
+            self.order.swap(a, b);
+        }
+        if self.order.len() > HOME_IDS_MAX {
+            self.order.retain(|o| present.contains(o));
+        }
+    }
+
+    /// Hides the section `id`, or shows it again.
+    pub fn toggle_hidden(&mut self, present: &[String], id: &str) {
+        if self.is_hidden(id) {
+            self.hidden.retain(|h| h != id);
+        } else {
+            self.hidden.push(id.to_string());
+        }
+        if self.hidden.len() > HOME_IDS_MAX {
+            self.hidden.retain(|h| present.contains(h));
         }
     }
 }
@@ -170,6 +263,14 @@ pub struct State {
     pub confirmed_uri: String,
     /// ids of the built-in snippets that are on (see snippets.rs)
     pub snippets_on: HashSet<String>,
+    /// how the home page is arranged (the store key "home", kept here so the store
+    /// is not read on every draw)
+    pub home_cfg: HomeCfg,
+    /// the home page is being rearranged: every section shows its move / hide bar
+    pub home_edit: bool,
+    /// the playlists were asked for and the answer (or an error) came: until then an
+    /// empty library is "loading", after it "no playlists yet"
+    pub library_loaded: bool,
 }
 
 impl State {
@@ -229,6 +330,9 @@ impl State {
             safe_mode: crate::customize::safe_wanted(),
             confirmed_uri: String::new(),
             snippets_on: crate::snippets::load(),
+            home_cfg: HomeCfg::load(),
+            home_edit: false,
+            library_loaded: false,
         }
     }
 
@@ -347,4 +451,73 @@ thread_local! {
 /// Reads or changes the state. Never call it again from inside `f`.
 pub fn st<R>(f: impl FnOnce(&mut State) -> R) -> R {
     STATE.with(|s| f(&mut s.borrow_mut()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_home_page_keeps_its_usual_order_until_it_is_rearranged() {
+        let cfg = HomeCfg::default();
+        // (with Liked Songs, DJ X and Recently played: full rows of four tiles)
+        assert_eq!(cfg.tiles, HOME_TILES_DEFAULT);
+        assert_eq!((cfg.tiles + 3) % 4, 0);
+        let usual = ids(&["hero", "chips", "tiles", "shelf:Made For you", "playlists"]);
+        assert_eq!(cfg.sorted(usual.clone()), usual);
+    }
+
+    #[test]
+    fn a_section_moves_one_place_and_new_shelves_go_last() {
+        let mut cfg = HomeCfg::default();
+        let now = ids(&["hero", "chips", "tiles", "shelf:A", "playlists"]);
+        cfg.nudge(&now, "tiles", true);
+        cfg.nudge(&now, "tiles", true);
+        let moved = ids(&["tiles", "hero", "chips", "shelf:A", "playlists"]);
+        assert_eq!(cfg.sorted(now.clone()), moved);
+        // the first one cannot go further up, the last one not further down
+        cfg.nudge(&now, "tiles", true);
+        cfg.nudge(&now, "playlists", false);
+        cfg.nudge(&now, "no such section", true);
+        assert_eq!(cfg.sorted(now.clone()), moved);
+        // a shelf Spotify sends for the first time goes after everything that was arranged
+        let later = ids(&["hero", "chips", "tiles", "shelf:A", "shelf:New", "playlists"]);
+        assert_eq!(cfg.sorted(later), ids(&["tiles", "hero", "chips", "shelf:A", "playlists", "shelf:New"]));
+    }
+
+    #[test]
+    fn a_shelf_that_is_away_keeps_its_place() {
+        let mut cfg = HomeCfg::default();
+        let all = ids(&["hero", "chips", "tiles", "shelf:A", "shelf:B", "playlists"]);
+        cfg.nudge(&all, "shelf:B", true);
+        assert_eq!(cfg.sorted(all.clone()), ids(&["hero", "chips", "tiles", "shelf:B", "shelf:A", "playlists"]));
+        // shelf:B is not sent this time; the rest is rearranged without it
+        let fewer = ids(&["hero", "chips", "tiles", "shelf:A", "playlists"]);
+        cfg.nudge(&fewer, "playlists", true);
+        assert_eq!(cfg.sorted(fewer), ids(&["hero", "chips", "tiles", "playlists", "shelf:A"]));
+        // and it comes back where it was put: before shelf:A
+        let back = cfg.sorted(all);
+        let at = |id: &str| back.iter().position(|x| x == id).unwrap();
+        assert!(at("shelf:B") < at("shelf:A"), "{back:?}");
+    }
+
+    #[test]
+    fn hiding_a_section_twice_shows_it_again() {
+        let mut cfg = HomeCfg::default();
+        let now = ids(&["hero", "chips"]);
+        cfg.toggle_hidden(&now, "hero");
+        assert!(cfg.is_hidden("hero") && !cfg.is_hidden("chips"));
+        cfg.toggle_hidden(&now, "hero");
+        assert!(!cfg.is_hidden("hero"));
+    }
+
+    #[test]
+    fn a_saved_arrangement_with_parts_missing_still_reads() {
+        let cfg: HomeCfg = serde_json::from_str(r#"{"hero":"abc"}"#).unwrap();
+        assert_eq!((cfg.tiles, cfg.hero.as_str(), cfg.order.len()), (HOME_TILES_DEFAULT, "abc", 0));
+    }
 }

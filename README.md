@@ -97,6 +97,7 @@ no Spotify login needed (`?shot` starts a song, `?theme=dark`, `?update`, `?nopl
 - `ui/src/app.rs` what the interface does (pages, playback, devices, playlists, lyrics...)
 - `ui/src/views.rs` the HTML of each page, `ui/src/menu.rs` the pop-up menus, `ui/src/events.rs` the buttons
 - `ui/src/customize.rs` the Customize page, `ui/src/ext.rs` the built-in extensions (switches on that page) and the moments the app calls them, `ui/src/prefs.rs` where settings are kept
+- `ui/src/pages.rs` the pages parts of the app can add (a row in `PAGES` and an arm in `html`) and which buttons the sidebar shows, in which order
 - `ui/src/theme.rs` the looks and the palettes (eight colours each; every colour variable of `style.css` is worked out of them, and Spicetify's color.ini is read and written), `ui/src/color.rs` the colour sums
 - `ui/src/snippets.rs` the snippets (small CSS tweaks behind switches) and custom CSS, `ui/src/css_safe.rs` the sieve every CSS the user writes goes through (nothing that could load from the internet gets past it), `ui/src/backup.rs` backup, restore and reset
 - `ui/src/demo.rs` the pretend backend for demo mode

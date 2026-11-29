@@ -111,6 +111,11 @@ fn svg(name: &str) -> &'static str {
         "pause-big" => r##"<rect x="5.5" y="4" width="4.5" height="16" rx="1.3" fill="currentColor"/><rect x="14" y="4" width="4.5" height="16" rx="1.3" fill="currentColor"/>"##,
         "timer-off" => r##"<circle cx="12" cy="13.5" r="7.5"/><path d="M9.5 2.5h5M4 4.5l16 16.5"/>"##,
         "end-of-song" => r##"<path d="M4 12h11M11.5 8l4 4-4 4M19.5 5v14"/>"##,
+        // the Layout tab and the home page while it is rearranged: move up / down, shown / hidden
+        "arrow-up" => r##"<path d="M12 19.5v-15M5.5 11 12 4.5l6.5 6.5"/>"##,
+        "arrow-down" => r##"<path d="M12 4.5v15M5.5 13l6.5 6.5 6.5-6.5"/>"##,
+        "eye" => r##"<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>"##,
+        "eye-off" => r##"<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><path d="M5 19 19 5"/>"##,
         _ => "",
     }
 }

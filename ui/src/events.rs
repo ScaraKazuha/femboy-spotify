@@ -96,7 +96,7 @@ fn bind_bars() {
 
 // ---------- the main panel (event delegation) ----------
 
-const CLICKABLE: &str = "[data-artist],[data-album],[data-like],[data-more],[data-play],[data-card],[data-tab],[data-filter],[data-open],[data-playlist],[data-index],[data-line],#hero-play,#hero-edit,#list-play,#list-shuffle,#list-more,#list-sort,#album-save,#artist-follow,#queue-clear,#create-playlist,.list-find";
+const CLICKABLE: &str = "[data-artist],[data-album],[data-like],[data-more],[data-play],[data-card],[data-tab],[data-filter],[data-open],[data-shelf],[data-playlist],[data-index],[data-line],#hero-play,#hero-edit,#list-play,#list-shuffle,#list-more,#list-sort,#album-save,#artist-follow,#queue-clear,#create-playlist,.list-find";
 
 fn main_click(e: Event) {
     let Some(target) = event_element(&e) else { return };
@@ -163,19 +163,17 @@ fn main_click(e: Event) {
     }
     if !val("data-filter").is_empty() {
         let f = val("data-filter");
-        match f.as_str() {
-            "liked" => return open_liked(),
-            "recent" => return open_recent(),
-            _ => {
-                st(|s| s.filter = f);
-                return render();
-            }
-        }
+        st(|s| s.filter = f);
+        return render();
     }
     match val("data-open").as_str() {
         "liked" => return open_liked(),
         "dj" => return play_dj(),
+        "recent" => return open_recent(),
         _ => {}
+    }
+    if !val("data-shelf").is_empty() {
+        return open_shelf(val("data-shelf"));
     }
     if !val("data-playlist").is_empty() {
         return open_playlist_by_id(&val("data-playlist"));
@@ -195,11 +193,8 @@ fn main_click(e: Event) {
         return;
     }
     match id.as_str() {
-        "hero-edit" => {
-            // the banner's controls are on the Themes tab
-            store_set("customizeTab", &"themes");
-            open_customize();
-        }
+        // the banner's picture and title, the home page's order, the featured playlist
+        "hero-edit" => menu::open_hero_menu(el),
         "hero-play" => play_featured(),
         "list-play" | "list-shuffle" => {
             let (n, shuffle_now) = st(|s| (s.view.shown.as_ref().or(s.view.tracks.as_ref()).map_or(0, Vec::len), s.shuffle));
@@ -292,25 +287,29 @@ thread_local! {
 }
 
 fn bind_chrome() {
-    on(&el("side-thumbs"), "click", |e| {
-        if let Some(b) = event_element(&e).and_then(|t| closest(&t, "[data-playlist]")) {
-            open_playlist_by_id(&attr(&b, "data-playlist").unwrap_or_default());
-        }
-    });
-    for b in doc_query_all(".side-btn[data-nav]") {
-        let btn = b.clone();
-        on(&b, "click", move |_| match attr(&btn, "data-nav").unwrap_or_default().as_str() {
-            "library" => {
-                let v = st(|s| s.new_view("library"));
-                go(v, true);
+    // the sidebar: one listener for its buttons (app::render_sidebar draws some of
+    // them again when the Layout tab changes them) and the playlist thumbnails
+    if let Some(sidebar) = document().query_selector(".sidebar").ok().flatten() {
+        on(&sidebar, "click", |e| {
+            let Some(t) = event_element(&e) else { return };
+            if let Some(b) = closest(&t, "#side-thumbs [data-playlist]") {
+                return open_playlist_by_id(&attr(&b, "data-playlist").unwrap_or_default());
             }
-            "search" => menu::open_create_menu(btn.clone()),
-            "liked" => open_liked(),
-            "queue" => open_queue(),
-            "recent" => open_recent(),
-            "customize" => open_customize(),
-            "logout" => logout(),
-            _ => {}
+            let Some(btn) = closest(&t, ".side-btn[data-nav]") else { return };
+            match attr(&btn, "data-nav").unwrap_or_default().as_str() {
+                "library" => {
+                    let v = st(|s| s.new_view("library"));
+                    go(v, true);
+                }
+                "create" => menu::open_create_menu(btn),
+                "liked" => open_liked(),
+                "queue" => open_queue(),
+                "recent" => open_recent(),
+                "customize" => open_customize(),
+                "logout" => logout(),
+                // a page some part of the app added (pages.rs)
+                id => crate::pages::open(id),
+            }
         });
     }
 
@@ -418,11 +417,7 @@ fn bind_chrome() {
     click("btn-queue", |_| if st(|s| s.view.name == "queue") { go_back() } else { open_queue() });
     click("btn-devices", |_| toggle_devices(None));
     // the now-playing side panel (Spotify's "Now playing view" button)
-    click("btn-np", |_| {
-        let appel = el("app");
-        let hidden = appel.class_list().toggle("no-right").unwrap_or(false);
-        toggle(&el("btn-np"), "active", !hidden);
-    });
+    click("btn-np", |_| toggle_np_panel());
     // the headphones buddy is the DJ X button: start DJ, or let the DJ switch it up
     click("btn-panel", |_| {
         let (dj, playing) = st(|s| (s.dj_on, s.playing));
