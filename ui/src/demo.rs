@@ -1,7 +1,8 @@
 //! A pretend backend for the page in a plain browser (`trunk serve`, the README
 //! screenshot): demo playlists and songs, and a pretend Spotify Connect device.
 //! `?shot` starts a song, `?update` shows an update, `?noplayer` the player setup,
-//! `?explicit=all` marks every song explicit (to try what skips them).
+//! `?explicit=all` marks every song explicit (to try what skips them), `?songs=2000`
+//! makes the library that long (to try long lists and to measure memory).
 //!
 //! It keeps its own playlists and play queue while the page is open, and the app's
 //! store (kv_*) in localStorage under "kv:<name>".
@@ -115,21 +116,31 @@ fn playlist_tracks(id: &str) -> Value {
     uris.iter().filter_map(|u| all.iter().position(|t| t["uri"] == u.as_str()).map(|i| all.remove(i))).collect()
 }
 
+/// How many songs the demo has: its eight, or the number in `?songs=`.
+fn song_count() -> usize {
+    let n = search().trim_start_matches('?').split('&').find_map(|p| p.strip_prefix("songs=")?.parse().ok());
+    n.unwrap_or(TRACKS.len()).clamp(1, 5000)
+}
+
 pub fn tracks() -> Value {
     let all_explicit = has_flag("explicit=all");
-    TRACKS
-        .iter()
-        .enumerate()
-        .map(|(i, (name, artists, d, year, popularity, explicit))| {
+    (0..song_count())
+        .map(|i| {
+            let (name, artists, d, year, popularity, explicit) = TRACKS[i % TRACKS.len()];
             let list: Vec<Value> = artists
                 .split(", ")
                 .map(|a| json!({ "name": a, "uri": format!("spotify:artist:{}", a.chars().filter(|c| c.is_alphanumeric() || *c == '_').collect::<String>()) }))
                 .collect();
+            // the songs `?songs=` adds are the same eight again, numbered; their covers
+            // are short addresses like Spotify's (a drawn cover is 1 KB of text per song)
+            let extra = i >= TRACKS.len();
+            let name = if extra { format!("{name} #{}", i + 1) } else { name.to_string() };
+            let pic = if extra { format!("art/icons/{}.png", ["liked-cover", "no-cover", "create"][i % 3]) } else { cover(i + 2, "") };
             json!({
                 "id": format!("t{i}"), "uri": format!("spotify:track:t{i}"), "name": name, "artists": artists,
                 "artist_list": list, "album": format!("cute album vol. {}", i % 3 + 1), "album_uri": format!("spotify:album:a{}", i % 3 + 1),
-                "duration_ms": d, "image": cover(i + 2, ""), "image_large": cover(i + 2, ""),
-                "explicit": *explicit || all_explicit, "popularity": popularity, "year": year,
+                "duration_ms": d, "image": pic, "image_large": pic,
+                "explicit": explicit || all_explicit, "popularity": popularity, "year": year,
                 "has_lyrics": true, "number": i + 1, "disc": 1,
             })
         })

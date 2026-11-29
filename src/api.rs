@@ -935,12 +935,16 @@ fn artist_refs(artists: &librespot::metadata::artist::Artists) -> Vec<ArtistRef>
         .collect()
 }
 
-/// Largest picture of a set, as an image URL.
+/// The best picture of a set, as an image URL: the largest one that is at most 640
+/// wide. (Some sets also hold 1000+ px pictures; the interface never shows a cover
+/// that big and every one it loads stays in memory at its full size.) A set with
+/// only bigger pictures gives its smallest.
 fn best_image(images: &librespot::metadata::image::Images) -> Option<String> {
-    images
-        .0
-        .iter()
+    let all = &images.0;
+    all.iter()
+        .filter(|i| i.width <= 640)
         .max_by_key(|i| i.width)
+        .or_else(|| all.iter().min_by_key(|i| i.width))
         .and_then(|i| i.id.to_base16().ok())
         .map(|h| image_url(&h))
 }

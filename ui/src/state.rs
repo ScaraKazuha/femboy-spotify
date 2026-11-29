@@ -6,6 +6,11 @@ use std::collections::{HashMap, HashSet};
 use crate::types::*;
 use crate::util::{now_ms, store_get};
 
+/// How many pages "back" remembers, and "forward". (A page holds its list of songs.)
+pub const HISTORY_MAX: usize = 30;
+/// How many songs the cache may hold before it is thinned out (see `trim_cache`).
+const CACHE_MAX: usize = 4000;
+
 /// What the main panel shows. `seq` identifies one opened page, so an answer that
 /// arrives late only updates the page it was asked for.
 #[derive(Clone, Default)]
@@ -22,9 +27,9 @@ pub struct View {
     pub sub_html: Option<String>,
     pub image: Option<String>,
     /// None until loaded
-    pub tracks: Option<Vec<Track>>,
+    pub tracks: Option<Vec<TrackItem>>,
     /// what the rows show (filtered / sorted); rows' data-index points into this
-    pub shown: Option<Vec<Track>>,
+    pub shown: Option<Vec<TrackItem>>,
     pub loading: bool,
     pub filter_text: String,
     pub sort_key: String,
@@ -33,7 +38,7 @@ pub struct View {
     pub tab: String,
     pub results: Option<SearchResults>,
     // artist
-    pub top: Vec<Track>,
+    pub top: Vec<TrackItem>,
     pub albums: Vec<AlbumCard>,
     pub singles: Vec<AlbumCard>,
     // recent
@@ -51,6 +56,43 @@ impl View {
     pub fn new(name: &str) -> Self {
         View { name: name.into(), ..Default::default() }
     }
+
+    /// A copy of the page to look at outside the state (a menu is built from one).
+    /// It has the page's facts and its `tracks`, but not the lists a second copy
+    /// would only cost memory for: `shown`, the search results, an artist's lists,
+    /// the history cards. (Every field is named here on purpose: a new one has to be
+    /// put on one side or the other.)
+    pub fn light(&self) -> View {
+        View {
+            seq: self.seq,
+            name: self.name.clone(),
+            kind: self.kind.clone(),
+            id: self.id.clone(),
+            uri: self.uri.clone(),
+            title: self.title.clone(),
+            sub: self.sub.clone(),
+            sub_html: self.sub_html.clone(),
+            image: self.image.clone(),
+            tracks: self.tracks.clone(),
+            loading: self.loading,
+            filter_text: self.filter_text.clone(),
+            sort_key: self.sort_key.clone(),
+            q: self.q.clone(),
+            tab: self.tab.clone(),
+            error: self.error.clone(),
+            win: self.win,
+            row_h: self.row_h,
+            selected: self.selected,
+            scroll: self.scroll,
+            // left out:
+            shown: None,
+            results: None,
+            top: Vec::new(),
+            albums: Vec::new(),
+            singles: Vec::new(),
+            cards: None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -63,7 +105,7 @@ pub struct Sleep {
 pub struct State {
     pub me: Option<Me>,
     pub playlists: Vec<Playlist>,
-    pub liked: Option<Vec<Track>>,
+    pub liked: Option<Vec<TrackItem>>,
     pub view: View,
     pub back: Vec<View>,
     pub forward: Vec<View>,
@@ -71,7 +113,7 @@ pub struct State {
     /// home chips: all | playlists
     pub filter: String,
     // what plays
-    pub queue: Vec<Track>,
+    pub queue: Vec<TrackItem>,
     pub index: i64,
     /// label of what plays ("Liked Songs", "<song> radio"...)
     pub context: String,
@@ -87,12 +129,12 @@ pub struct State {
     pub shuffle: bool,
     /// off | all | one
     pub repeat: String,
-    pub now: Option<Track>,
+    pub now: Option<TrackItem>,
     pub lyrics: Option<Vec<LyricLine>>,
     pub lyrics_for: Option<String>,
     pub last_line: i64,
     pub saved: HashSet<String>,
-    pub cache: HashMap<String, Track>,
+    pub cache: HashMap<String, TrackItem>,
     // Spotify Connect
     pub devices: Vec<RemoteDevice>,
     pub active_device: Option<String>,
@@ -193,21 +235,71 @@ impl State {
         View { seq, ..View::new(name) }
     }
 
-    /// The tracks behind the rows on screen.
-    pub fn view_tracks(&self) -> Vec<Track> {
-        self.view.shown.clone().or_else(|| self.view.tracks.clone()).unwrap_or_default()
+    /// The tracks behind the rows on screen, to look at (no copy is made).
+    pub fn view_list(&self) -> &[TrackItem] {
+        self.view.shown.as_deref().or(self.view.tracks.as_deref()).unwrap_or(&[])
     }
 
-    pub fn view_track(&self, i: usize) -> Option<Track> {
-        match &self.view.shown {
-            Some(s) => s.get(i).cloned(),
-            None => self.view.tracks.as_ref().and_then(|t| t.get(i).cloned()),
+    /// A copy of them, for what keeps the list (the play queue).
+    pub fn view_tracks(&self) -> Vec<TrackItem> {
+        self.view_list().to_vec()
+    }
+
+    pub fn view_track(&self, i: usize) -> Option<TrackItem> {
+        self.view_list().get(i).cloned()
+    }
+
+    /// Remembers songs by their uri (the queue page and "what plays now" look them up).
+    pub fn cache_tracks(&mut self, list: &[TrackItem]) {
+        // (thinned out before the new songs go in, not after: a list that is not on
+        // the page yet would be copied in and thrown away at once, and the two
+        // together would be the most memory the cache ever takes)
+        self.trim_cache(list.len());
+        for t in list {
+            self.cache.insert(t.uri.clone(), t.clone());
         }
     }
 
-    pub fn cache_tracks(&mut self, list: &[Track]) {
-        for t in list {
-            self.cache.insert(t.uri.clone(), t.clone());
+    /// When the cache, with `coming` more songs, would pass `CACHE_MAX`, it keeps only
+    /// the songs something still shows: the play queue, the song that plays, what
+    /// Spotify says comes next and the lists of the open page. A song dropped here is
+    /// asked from Spotify again if it comes up.
+    pub fn trim_cache(&mut self, coming: usize) {
+        if self.cache.len() + coming <= CACHE_MAX {
+            return;
+        }
+        let v = &self.view;
+        let lists = [Some(&self.queue), v.tracks.as_ref(), v.shown.as_ref(), Some(&v.top), v.results.as_ref().map(|r| &r.tracks)];
+        let mut keep: HashSet<&str> = lists.into_iter().flatten().flatten().map(|t| t.uri.as_str()).collect();
+        keep.extend(self.now.iter().map(|t| t.uri.as_str()));
+        keep.extend(self.queue_uris.iter().chain(&self.next_uris).map(String::as_str));
+        self.cache.retain(|uri, _| keep.contains(uri.as_str()));
+    }
+
+    /// Puts the page that is being left on the back stack (or the forward one). It
+    /// keeps only what cannot be made again: the rows it showed are worked out when
+    /// it is drawn, and Liked Songs has its songs in `self.liked`. Each stack
+    /// remembers `HISTORY_MAX` pages; the oldest one goes.
+    pub fn park(&mut self, mut v: View, scroll: f64, forward: bool) {
+        v.scroll = scroll;
+        v.shown = None;
+        if v.kind == "liked" && self.liked.is_some() {
+            v.tracks = None;
+        }
+        let stack = if forward { &mut self.forward } else { &mut self.back };
+        stack.push(v);
+        if stack.len() > HISTORY_MAX {
+            stack.remove(0);
+        }
+    }
+
+    /// The page back / forward returned to gets back what `park` took from it.
+    pub fn unpark(&mut self) {
+        if self.view.kind == "liked" {
+            if let Some(liked) = &self.liked {
+                self.view.tracks = Some(liked.clone());
+                self.view.loading = false;
+            }
         }
     }
 

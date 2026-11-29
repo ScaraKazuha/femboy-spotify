@@ -1,17 +1,16 @@
 //! Clicks, keys and drags: what every button on the page does.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use gloo_timers::callback::Timeout;
 use wasm_bindgen::{JsCast, closure::Closure};
 use web_sys::{Element, Event, HtmlElement, KeyboardEvent, MouseEvent, PointerEvent};
 
 use crate::app::*;
-use crate::bridge::{self, invoke_unit, listen};
+use crate::bridge::{self, invoke_unit, listen, listen_as};
 use crate::customize;
 use crate::menu::{self, At};
 use crate::state::st;
-use crate::types::RemoteState;
 use crate::util::*;
 
 fn on(target: &web_sys::EventTarget, event: &str, f: impl FnMut(Event) + 'static) {
@@ -203,7 +202,7 @@ fn main_click(e: Event) {
         }
         "hero-play" => play_featured(),
         "list-play" | "list-shuffle" => {
-            let (n, shuffle_now) = st(|s| (s.view_tracks().len(), s.shuffle));
+            let (n, shuffle_now) = st(|s| (s.view.shown.as_ref().or(s.view.tracks.as_ref()).map_or(0, Vec::len), s.shuffle));
             if n == 0 {
                 return;
             }
@@ -216,6 +215,29 @@ fn main_click(e: Event) {
         }
         _ => {}
     }
+}
+
+thread_local! {
+    /// scrolling the main panel: 0 = quiet, 1 = the rows were just looked at,
+    /// 2 = and the panel has scrolled again since
+    static SCROLLING: Cell<u8> = const { Cell::new(0) };
+}
+
+/// The main panel scrolled. A wheel or a dragged scrollbar says so on every frame;
+/// the rows of a long list are looked at (app::fix_list_window measures the page)
+/// at once for the first of them and then at most every 50 ms, the last time after
+/// the scrolling has stopped.
+fn main_scrolled() {
+    if SCROLLING.with(|s| s.get()) != 0 {
+        return SCROLLING.with(|s| s.set(2));
+    }
+    SCROLLING.with(|s| s.set(1));
+    fix_list_window();
+    later(50, || {
+        if SCROLLING.with(|s| s.replace(0)) == 2 {
+            main_scrolled();
+        }
+    });
 }
 
 fn bind_main() {
@@ -250,7 +272,7 @@ fn bind_main() {
     // long lists draw the rows near the screen as it scrolls
     let opts = web_sys::AddEventListenerOptions::new();
     opts.set_passive(true);
-    let scroll = Closure::<dyn FnMut()>::new(fix_list_window);
+    let scroll = Closure::<dyn FnMut()>::new(main_scrolled);
     let _ = main.add_event_listener_with_callback_and_add_event_listener_options("scroll", scroll.as_ref().unchecked_ref(), &opts);
     scroll.forget();
     on(&window(), "resize", |_| fix_list_window());
@@ -547,16 +569,8 @@ fn bind_keys() {
 // ---------- app events ----------
 
 fn bind_app_events() {
-    listen("remote", |v| {
-        if let Ok(r) = serde_json::from_value::<RemoteState>(v) {
-            apply_remote(r);
-        }
-    });
-    listen("home", |v| {
-        if let Ok(h) = serde_json::from_value(v) {
-            set_home(h);
-        }
-    });
+    listen_as("remote", apply_remote);
+    listen_as("home", set_home);
     listen("player", |_| on_player_ready());
     listen("update-progress", |v| {
         let done = v[0].as_f64().unwrap_or(0.0);

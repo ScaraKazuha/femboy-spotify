@@ -45,6 +45,8 @@ fn main() {
     let _ = el("avatar-img").set_attribute("src", views::NO_ARTIST);
     app::draw_volume(st(|s| s.volume));
     app::render_play_state();
+    // the custom banner picture, before the home page is drawn for the first time
+    app::apply_banner();
     app::render();
     app::render_now();
     gloo_timers::callback::Interval::new(250, app::tick).forget();
@@ -61,7 +63,7 @@ fn main() {
     // demo page with "?shot": a song is already playing (for the README screenshot)
     if bridge::is_demo() && demo::has_flag("shot") {
         later(400, || {
-            let tracks: Vec<types::Track> = serde_json::from_value(demo::tracks()).unwrap_or_default();
+            let tracks: Vec<types::TrackItem> = serde_json::from_value(demo::tracks()).unwrap_or_default();
             app::play_from(tracks, 1, "Boykisser Mix", None);
         });
     }

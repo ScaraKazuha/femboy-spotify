@@ -35,6 +35,17 @@ pub struct Track {
     pub disc: i32,
 }
 
+/// A song as the lists keep it (Liked Songs, the queue, a page's rows, the cache).
+/// Every list is a `Vec<TrackItem>` and its songs are made with `item`, so only
+/// these two lines change if songs are ever shared between the lists (`Rc<Track>`)
+/// instead of copied. Code reads a song's fields or clones the item; it never
+/// changes a song inside a list.
+pub type TrackItem = Track;
+
+pub fn item(t: Track) -> TrackItem {
+    t
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Playlist {
@@ -73,7 +84,7 @@ pub struct Card {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SearchResults {
-    pub tracks: Vec<Track>,
+    pub tracks: Vec<TrackItem>,
     pub artists: Vec<Card>,
     pub albums: Vec<Card>,
 }
@@ -93,7 +104,7 @@ pub struct ArtistPage {
     pub uri: String,
     pub name: String,
     pub image: Option<String>,
-    pub top: Vec<Track>,
+    pub top: Vec<TrackItem>,
     pub albums: Vec<AlbumCard>,
     pub singles: Vec<AlbumCard>,
 }
@@ -106,7 +117,7 @@ pub struct AlbumPage {
     pub artists: Vec<ArtistRef>,
     pub year: i32,
     pub image: Option<String>,
-    pub tracks: Vec<Track>,
+    pub tracks: Vec<TrackItem>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

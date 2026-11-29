@@ -369,9 +369,12 @@ img { display: block; }
 .art-play:hover { box-shadow: 0 0 0 4px rgba(255, 255, 255, .85), 0 0 18px rgba(var(--glow-rgb), .7); transform: translate(-50%, -50%) scale(1.06); }
 .art-play:active { transform: translate(-50%, -50%) scale(.95); }
 
+/* the custom banner picture: set once on <html> as --banner (app::apply_banner),
+   not written into the page each time the home page is drawn */
 .hero-art {
   position: absolute;
   inset: 0 0 0 30%;
+  background-image: var(--banner);
   background-size: cover;
   background-position: center 30%;
   -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 22%);

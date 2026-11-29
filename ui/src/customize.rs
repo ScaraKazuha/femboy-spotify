@@ -71,9 +71,15 @@ fn glide(cz: &str, on: bool) {
     let _ = h.focus();
 }
 
-/// The picture the banner shows now (a picked one that is not saved yet first).
+/// The picture the banner shows now, as a CSS `background-image` value: a picked one
+/// that is not saved yet first, then the saved one (the variable `--banner`, see
+/// app::apply_banner: its text is not written into the page again).
 fn banner_now(s: &State) -> String {
-    s.pending_banner.clone().or_else(|| store_get("banner", None)).unwrap_or_else(|| "art/boykisser-banner.jpg".into())
+    match &s.pending_banner {
+        Some(pic) => format!("url('{}')", esc(pic)),
+        None if store_get("bannerOn", false) => "var(--banner)".into(),
+        None => "url('art/boykisser-banner.jpg')".into(),
+    }
 }
 
 fn themes_html(s: &State) -> String {
@@ -107,7 +113,7 @@ fn themes_html(s: &State) -> String {
     format!(
         r#"{look}<div class="cz-cards">{cards}</div>
     {banner}<div class="cz-banner">
-      <div class="cz-banner-now" id="banner-now" style="background-image:url('{now}')"></div>
+      <div class="cz-banner-now" id="banner-now" style="background-image:{now}"></div>
       <div class="cz-banner-form">
         <label class="field">banner picture
           <input type="file" id="banner-file" accept="image/*">
@@ -123,7 +129,7 @@ fn themes_html(s: &State) -> String {
     </div>"#,
         look = section_head("Look"),
         banner = section_head("Banner"),
-        now = esc(&banner_now(s)),
+        now = banner_now(s),
         title = esc(&title),
     )
 }

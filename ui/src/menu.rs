@@ -11,7 +11,7 @@ use crate::app;
 use crate::bridge;
 use crate::icons::{hydrate, icon, icon_cls};
 use crate::state::st;
-use crate::types::Track;
+use crate::types::TrackItem;
 use crate::util::*;
 use crate::views::SORTS;
 
@@ -283,7 +283,7 @@ fn sleep_items() -> Vec<Item> {
 }
 
 /// A song's menu. `index` is its row on screen (-1 for the now-playing song).
-pub fn open_track_menu(t: Option<Track>, at: At, index: i64, owner: Option<Element>) {
+pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<Element>) {
     let Some(t) = t.filter(|t| t.uri.starts_with("spotify:track:")) else { return };
     let (mine, in_mine, saved) = st(|s| {
         let mine: Vec<_> = s.playlists.iter().filter(|p| p.editable).cloned().collect();
@@ -368,14 +368,17 @@ pub fn open_track_menu(t: Option<Track>, at: At, index: i64, owner: Option<Eleme
 /// The "•••" of a page: next to a list's or an artist's play button, in the queue and
 /// history headers, next to the search tabs. What it offers depends on the page.
 pub fn open_list_menu(btn: Element) {
+    // (the page without the lists a menu has no use for, see View::light)
     let (v, playlist, saved_album, following, queued) = st(|s| {
         let p = s.playlists.iter().find(|x| x.id == s.view.id).cloned();
-        (s.view.clone(), p, s.saved_albums.contains(&s.view.uri), s.followed.contains(&s.view.uri), !s.queue_uris.is_empty())
+        (s.view.light(), p, s.saved_albums.contains(&s.view.uri), s.followed.contains(&s.view.uri), !s.queue_uris.is_empty())
     });
     let mut items = vec![];
     // (the queue page's songs are in the queue already)
-    if let Some(tracks) = v.tracks.clone().filter(|t| !t.is_empty() && v.name != "queue") {
-        items.push(item("queue", "Add to queue", move || app::add_all_to_queue(tracks.clone())));
+    if let Some(tracks) = v.tracks.as_ref().filter(|t| !t.is_empty() && v.name != "queue") {
+        // "Add to queue" adds the first 50 songs: the entry keeps only those
+        let first: Vec<TrackItem> = tracks.iter().take(50).cloned().collect();
+        items.push(item("queue", "Add to queue", move || app::add_all_to_queue(first.clone())));
         if try_el("list-shuffle").is_some() {
             items.push(item("shuffle", "Shuffle play", || {
                 if let Some(b) = try_el("list-shuffle") {

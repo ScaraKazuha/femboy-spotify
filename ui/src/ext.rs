@@ -131,7 +131,10 @@ pub fn tick(pos: f64, _hidden: bool) {
 /// Extra entries for a song's menu. `index`: its row on screen (-1: the playing song).
 pub fn track_menu(_t: &Track, _index: i64, _items: &mut Vec<menu::Item>) {}
 
-/// Extra entries for the "•••" menu of the page `v`.
+/// Extra entries for the "•••" menu of the page `v`. `v` is the light copy of the
+/// page (state::View::light): its facts and `tracks` are there (an artist's top
+/// songs, the search results' songs and the queue rows are in `tracks` too), but
+/// `shown`, `results`, `top`, `albums`, `singles` and `cards` are empty.
 pub fn list_menu(_v: &View, _items: &mut Vec<menu::Item>) {}
 
 /// An extension was switched: set up or take down what it keeps.

@@ -92,7 +92,7 @@ cargo run --release --bin femboy-spotify-tui
 The interface is written in Rust too: [`ui/`](ui) is a small crate compiled to WebAssembly
 (wasm-bindgen + web-sys) that runs in the app's WebView, with `index.html` and `style.css` around it.
 Run `trunk serve` in `ui/` and open http://127.0.0.1:8080 to get **demo mode** with fake data,
-no Spotify login needed (`?shot` starts a song, `?theme=dark`, `?update`, `?noplayer`).
+no Spotify login needed (`?shot` starts a song, `?theme=dark`, `?update`, `?noplayer`, `?songs=2000` for a long library).
 
 - `ui/src/app.rs` what the interface does (pages, playback, devices, playlists, lyrics...)
 - `ui/src/views.rs` the HTML of each page, `ui/src/menu.rs` the pop-up menus, `ui/src/events.rs` the buttons

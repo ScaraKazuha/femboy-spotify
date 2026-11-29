@@ -35,9 +35,8 @@ pub fn go(view: View, push: bool) {
     let top = main_el().scroll_top() as f64;
     st(|s| {
         if push {
-            let mut cur = std::mem::take(&mut s.view);
-            cur.scroll = top;
-            s.back.push(cur);
+            let cur = std::mem::take(&mut s.view);
+            s.park(cur, top, false);
             s.forward.clear();
         }
         s.view = view;
@@ -64,9 +63,9 @@ pub fn go_back() {
     let top = main_el().scroll_top() as f64;
     let scroll = st(|s| {
         let prev = s.back.pop()?;
-        let mut cur = std::mem::replace(&mut s.view, prev);
-        cur.scroll = top;
-        s.forward.push(cur);
+        let cur = std::mem::replace(&mut s.view, prev);
+        s.park(cur, top, true);
+        s.unpark();
         Some(s.view.scroll)
     });
     if let Some(scroll) = scroll {
@@ -78,9 +77,9 @@ pub fn go_forward() {
     let top = main_el().scroll_top() as f64;
     let scroll = st(|s| {
         let next = s.forward.pop()?;
-        let mut cur = std::mem::replace(&mut s.view, next);
-        cur.scroll = top;
-        s.back.push(cur);
+        let cur = std::mem::replace(&mut s.view, next);
+        s.park(cur, top, false);
+        s.unpark();
         Some(s.view.scroll)
     });
     if let Some(scroll) = scroll {
@@ -129,18 +128,18 @@ pub fn open_liked() {
         return;
     }
     spawn(async move {
-        match invoke::<Vec<Track>>("liked", json!({})).await {
+        match invoke::<Vec<TrackItem>>("liked", json!({})).await {
             Ok(list) => {
                 st(|s| {
                     for t in &list {
                         s.saved.insert(t.id.clone());
                     }
                     s.cache_tracks(&list);
-                    s.liked = Some(list.clone());
                     s.update_view(seq, |v| {
                         v.tracks = Some(list.clone());
                         v.loading = false;
                     });
+                    s.liked = Some(list);
                 });
                 render_if(seq);
             }
@@ -151,9 +150,9 @@ pub fn open_liked() {
 
 /// history of what you played in femboy spotify (kept on this computer)
 fn remember(t: &Track) {
-    let mut h: Vec<Track> = store_get("history", vec![]);
+    let mut h: Vec<TrackItem> = store_get("history", vec![]);
     h.retain(|x| x.uri != t.uri);
-    h.insert(0, t.clone());
+    h.insert(0, item(t.clone()));
     h.truncate(100);
     store_set("history", &h);
 }
@@ -172,7 +171,7 @@ pub fn open_playlist(p: Playlist) {
     let seq = view.seq;
     go(view, true);
     spawn(async move {
-        match invoke::<Vec<Track>>("playlist_tracks", json!({ "id": p.id })).await {
+        match invoke::<Vec<TrackItem>>("playlist_tracks", json!({ "id": p.id })).await {
             Ok(tracks) => {
                 st(|s| {
                     s.cache_tracks(&tracks);
@@ -218,6 +217,7 @@ pub fn do_search(q: String) {
             Ok(r) => {
                 let current = st(|s| {
                     s.cache_tracks(&r.tracks);
+                    forget_old_cards(s);
                     for c in r.artists.iter().chain(r.albums.iter()) {
                         s.cards.insert(c.uri.clone(), c.clone());
                     }
@@ -238,6 +238,15 @@ pub fn do_search(q: String) {
             Err(e) => fail(&e),
         }
     });
+}
+
+/// The cards seen in searches and in the history are remembered for `open_card`
+/// (a playlist's name and picture). Past 1000 they start over: only the newest
+/// ones are on screen anyway.
+fn forget_old_cards(s: &mut State) {
+    if s.cards.len() > 1000 {
+        s.cards.clear();
+    }
 }
 
 // Biggest font size at which the hero title fits without breaking words.
@@ -306,18 +315,35 @@ pub fn render_side_thumbs() {
 
 // ---------- now playing ----------
 
+/// Shows a picture in one of the two cover boxes (`None`: the "no cover" drawing).
+/// The box is left alone when it shows that picture already: putting the same
+/// `<img>` in again makes the WebView load and paint it once more (a flicker).
+fn set_cover(id: &str, url: Option<&str>) {
+    let boxed = el(id);
+    let url = url.filter(|u| !u.is_empty());
+    let src = url.unwrap_or(views::PLACEHOLDER);
+    if query(&boxed, "img").is_some_and(|im| attr(&im, "src").as_deref() == Some(src)) {
+        return;
+    }
+    boxed.set_inner_html(&format!(r#"<img{} src="{}" alt="">"#, if url.is_none() { r#" class="cover-placeholder""# } else { "" }, esc(src)));
+}
+
+/// The liked mark of the song that plays (in the player bar and the side panel).
+fn render_now_saved() {
+    let saved = st(|s| s.now.as_ref().is_some_and(|t| s.saved.contains(&t.id)));
+    for id in ["right-add", "np-add"] {
+        let b = el(id);
+        set_icon(&b, if saved { "check-circle" } else { "plus-circle" });
+        toggle(&b, "saved", saved);
+    }
+}
+
+/// Draws what plays: covers, names, the liked mark, and which row is the playing one.
+/// (The lyrics card is not drawn here: only a new song or its lyrics change it.)
 pub fn render_now() {
-    let (t, saved, list) = st(|s| (s.now.clone(), s.now.as_ref().is_some_and(|t| s.saved.contains(&t.id)), s.view_tracks()));
-    let placeholder = r#"<img class="cover-placeholder" src="art/icons/no-cover.png" alt="">"#;
-    let big = t.as_ref().and_then(|t| t.image_large.clone().or_else(|| t.image.clone()));
-    el("right-cover").set_inner_html(&match &big {
-        Some(c) if !c.is_empty() => format!(r#"<img src="{}" alt="">"#, esc(c)),
-        _ => placeholder.into(),
-    });
-    el("np-cover").set_inner_html(&match t.as_ref().and_then(|t| t.image.clone()) {
-        Some(c) if !c.is_empty() => format!(r#"<img src="{}" alt="">"#, esc(&c)),
-        _ => placeholder.into(),
-    });
+    let t = st(|s| s.now.clone());
+    set_cover("right-cover", t.as_ref().and_then(|t| t.image_large.as_deref().or(t.image.as_deref())));
+    set_cover("np-cover", t.as_ref().and_then(|t| t.image.as_deref()));
     set_text(&el("right-name"), t.as_ref().map(|t| t.name.as_str()).unwrap_or("nothing yet~"));
     el("right-artist").set_inner_html(&t.as_ref().map(views::artist_links).unwrap_or_else(|| "pick a song ♡".into()));
     set_text(&el("np-name"), t.as_ref().map(|t| t.name.as_str()).unwrap_or("—"));
@@ -331,21 +357,23 @@ pub fn render_now() {
         Some(t) => format!("{} · {} ♡", t.name, t.artists),
         None => "Femboy Spotify".into(),
     });
-    for id in ["right-add", "np-add"] {
-        let b = el(id);
-        set_icon(&b, if saved { "check-circle" } else { "plus-circle" });
-        toggle(&b, "saved", saved);
-    }
+    render_now_saved();
     render_play_state();
-    render_lyrics_card();
-    // highlight the playing row
-    let uri = t.map(|t| t.uri);
-    for row in query_all(&main_el(), ".trow[data-index]") {
-        let i: usize = attr(&row, "data-index").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
-        let playing = uri.is_some() && list.get(i).map(|x| Some(&x.uri) == uri.as_ref()).unwrap_or(false);
-        toggle(&row, "playing", playing);
-        if let Some(n) = query(&row, ".tnum .n") {
-            let num = attr(&row, "data-n").unwrap_or_default();
+    // highlight the playing row (which rows show that song is asked in one go,
+    // without copying the list)
+    let rows = query_all(&main_el(), ".trow[data-index]");
+    let places: Vec<usize> = rows.iter().map(|r| attr(r, "data-index").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX)).collect();
+    let marks: Vec<bool> = st(|s| {
+        let (list, now) = (s.view_list(), s.now.as_ref());
+        places.iter().map(|i| now.is_some_and(|n| list.get(*i).is_some_and(|x| x.uri == n.uri))).collect()
+    });
+    for (row, playing) in rows.iter().zip(marks) {
+        if has_class(row, "playing") == playing {
+            continue;
+        }
+        toggle(row, "playing", playing);
+        if let Some(n) = query(row, ".tnum .n") {
+            let num = attr(row, "data-n").unwrap_or_default();
             set_text(&n, if playing { "♪" } else { &num });
         }
     }
@@ -470,7 +498,7 @@ pub fn handle_remote_error(e: &str) {
     }
 }
 
-pub fn play_from(tracks: Vec<Track>, i: usize, label: &str, ctx: Option<String>) {
+pub fn play_from(tracks: Vec<TrackItem>, i: usize, label: &str, ctx: Option<String>) {
     st(|s| {
         s.cache_tracks(&tracks);
         s.queue = tracks;
@@ -530,12 +558,15 @@ pub fn prev() {
 }
 
 pub fn toggle_play() {
-    let (has_now, tracks, title, ctx, liked) = st(|s| (s.now.is_some(), s.view.tracks.clone(), s.view.title.clone(), context_of(&s.view), s.liked.clone()));
-    if !has_now {
-        if let Some(t) = tracks.filter(|t| !t.is_empty()) {
-            play_from(t, 0, &title, ctx);
-        } else if let Some(l) = liked.filter(|l| !l.is_empty()) {
-            play_from(l, 0, "Liked Songs", Some("liked".into()));
+    if !st(|s| s.now.is_some()) {
+        // nothing was played yet: start the list on screen, or Liked Songs. (Only the
+        // list that will play is copied, and only in this case.)
+        let start = st(|s| match s.view.tracks.as_ref().filter(|t| !t.is_empty()) {
+            Some(t) => Some((t.clone(), s.view.title.clone(), context_of(&s.view))),
+            None => s.liked.as_ref().filter(|l| !l.is_empty()).map(|l| (l.clone(), "Liked Songs".to_string(), Some("liked".to_string()))),
+        });
+        if let Some((list, label, ctx)) = start {
+            play_from(list, 0, &label, ctx);
         }
         return;
     }
@@ -638,7 +669,7 @@ pub fn set_option(name: &'static str, value: bool) {
 }
 
 /// the currently playing track changed (by us or on another device)
-pub fn set_now(t: Track) {
+pub fn set_now(t: TrackItem) {
     let changed = st(|s| {
         let changed = s.now.as_ref().map(|n| n.uri != t.uri).unwrap_or(true);
         s.now = Some(t.clone());
@@ -659,8 +690,10 @@ pub fn set_now(t: Track) {
             spawn(load_lyrics(t.clone()));
         } else {
             st(|s| s.lyrics_for = Some(t.id.clone()));
-            render_lyrics_card();
         }
+        // "loading lyrics..." (or "no lyrics") for the new song; load_lyrics draws
+        // the card again when the words are here
+        render_lyrics_card();
     }
     render_now();
     let name = st(|s| s.view.name.clone());
@@ -671,8 +704,8 @@ pub fn set_now(t: Track) {
 
 // ---------- DJ X (Spotify DJ) ----------
 
-fn dj_card(uri: &str, name: &str, artists: &str, duration: f64) -> Track {
-    Track {
+fn dj_card(uri: &str, name: &str, artists: &str, duration: f64) -> TrackItem {
+    item(Track {
         uri: uri.into(),
         name: name.into(),
         artists: artists.into(),
@@ -680,7 +713,7 @@ fn dj_card(uri: &str, name: &str, artists: &str, duration: f64) -> Track {
         image: Some(DJ_ART.into()),
         image_large: Some(DJ_ART.into()),
         ..Default::default()
-    }
+    })
 }
 
 // DJ X's voice only plays in the official Spotify app, so DJ X goes there when that
@@ -754,18 +787,18 @@ fn on_dj_media(uri: String) {
         let track_uri = format!("spotify:track:{id}");
         let info = match st(|s| s.cache.get(&track_uri).cloned()) {
             Some(t) => Some(t),
-            None => invoke::<Option<Track>>("track_info", json!({ "uri": track_uri })).await.ok().flatten(),
+            None => invoke::<Option<TrackItem>>("track_info", json!({ "uri": track_uri })).await.ok().flatten(),
         };
         if let Some(info) = info {
             let ok = st(|s| {
                 if s.now.as_ref().map(|n| n.uri == uri).unwrap_or(false) {
-                    s.now = Some(Track {
+                    s.now = Some(item(Track {
                         id: String::new(),
                         uri: uri.clone(),
                         name: format!("DJ X ♪ {}", info.name),
                         artists: format!("introducing · {}", info.artists),
-                        ..info.clone()
-                    });
+                        ..Track::clone(&info)
+                    }));
                     true
                 } else {
                     false
@@ -787,16 +820,17 @@ fn on_remote_track(uri: String) {
         return set_now(t);
     }
     let dur = st(|s| s.duration_ms);
-    set_now(Track {
+    set_now(item(Track {
         uri: uri.clone(),
         id: uri.rsplit(':').next().unwrap_or("").into(),
         name: "...".into(),
         duration_ms: dur,
         ..Default::default()
-    });
+    }));
     spawn(async move {
-        if let Ok(Some(info)) = invoke::<Option<Track>>("track_info", json!({ "uri": uri })).await {
+        if let Ok(Some(info)) = invoke::<Option<TrackItem>>("track_info", json!({ "uri": uri })).await {
             let ok = st(|s| {
+                s.trim_cache(1);
                 s.cache.insert(uri.clone(), info.clone());
                 if s.now.as_ref().map(|n| n.uri == uri).unwrap_or(false) {
                     s.now = Some(info.clone());
@@ -1011,7 +1045,7 @@ pub fn save_current() {
 }
 
 /// Save to / remove from Liked Songs. The heart updates at once; Spotify confirms after.
-pub fn toggle_saved(t: Track, want: Option<bool>) {
+pub fn toggle_saved(t: TrackItem, want: Option<bool>) {
     if t.id.is_empty() || !t.uri.starts_with("spotify:track:") {
         return;
     }
@@ -1028,7 +1062,7 @@ pub fn toggle_saved(t: Track, want: Option<bool>) {
     });
 }
 
-fn apply_saved(t: &Track, on: bool) {
+fn apply_saved(t: &TrackItem, on: bool) {
     let on_liked = st(|s| {
         if on {
             s.saved.insert(t.id.clone());
@@ -1055,24 +1089,30 @@ fn apply_saved(t: &Track, on: bool) {
     } else {
         refresh_saved_marks();
     }
-    render_now();
+    // only the liked mark of the playing song: its covers and lyrics stay as they are
+    render_now_saved();
 }
 
 /// swaps the hearts on the rows on screen (with a little pop)
 fn refresh_saved_marks() {
-    let (list, saved) = st(|s| (s.view_tracks(), s.saved.clone()));
-    for b in query_all(&main_el(), ".tlike[data-like]") {
-        let i: usize = attr(&b, "data-like").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
-        let Some(t) = list.get(i) else { continue };
-        let on = saved.contains(&t.id);
-        if has_class(&b, "on") == on {
+    let buttons = query_all(&main_el(), ".tlike[data-like]");
+    let places: Vec<usize> = buttons.iter().map(|b| attr(b, "data-like").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX)).collect();
+    // which of those rows are liked, asked in one go (no copy of the list or of the liked set)
+    let marks: Vec<Option<bool>> = st(|s| {
+        let list = s.view_list();
+        places.iter().map(|i| list.get(*i).map(|t| s.saved.contains(&t.id))).collect()
+    });
+    for (b, on) in buttons.iter().zip(marks) {
+        let Some(on) = on else { continue };
+        if has_class(b, "on") == on {
             continue;
         }
-        toggle(&b, "on", on);
-        let _ = b.set_attribute("data-tip", if on { "remove from Liked Songs" } else { "save to Liked Songs" });
+        toggle(b, "on", on);
+        let _ = b.set_attribute("data-tip", views::like_tip(on));
+        let _ = b.set_attribute("aria-label", views::like_tip(on));
         if crate::icons::plain() {
             b.set_inner_html(&views::like_mark(on));
-        } else if let Some(im) = query(&b, "img") {
+        } else if let Some(im) = query(b, "img") {
             let _ = im.set_attribute("src", &format!("art/icons/{}.png", if on { "liked" } else { "add" }));
             remove_class(&im, "pop");
             let _ = im.unchecked_ref::<web_sys::HtmlElement>().offset_width();
@@ -1085,22 +1125,25 @@ fn refresh_saved_marks() {
 
 /// play row i of what's on screen (sorted / filtered lists send the list itself)
 pub fn play_row(i: usize) {
-    let (v, list) = st(|s| (s.view.clone(), s.view_tracks()));
-    let Some(t) = list.get(i).cloned() else { return };
-    if v.name == "queue" {
-        let label = st(|s| if s.context.is_empty() { "queue".to_string() } else { s.context.clone() });
-        return play_from(list, i, &label, None);
-    }
     // like Spotify: a song picked from search results or history is followed by
     // songs like it (Spotify's song radio), not by the other, unrelated results
-    if v.kind == "search" || v.name == "recent" {
+    let Some((t, radio)) = st(|s| Some((s.view_track(i)?, s.view.kind == "search" || s.view.name == "recent"))) else { return };
+    if radio {
         return play_with_radio(t);
     }
-    let ctx = if views::is_reordered(&v) { None } else { context_of(&v) };
-    play_from(list, i, &v.title, ctx);
+    // the list that will play (the one copy the play queue needs) and how it is sent
+    let (list, label, ctx) = st(|s| {
+        let v = &s.view;
+        if v.name == "queue" {
+            (s.view_tracks(), if s.context.is_empty() { "queue".to_string() } else { s.context.clone() }, None)
+        } else {
+            (s.view_tracks(), v.title.clone(), if views::is_reordered(v) { None } else { context_of(v) })
+        }
+    });
+    play_from(list, i, &label, ctx);
 }
 
-fn play_with_radio(t: Track) {
+fn play_with_radio(t: TrackItem) {
     let seq = st(|s| {
         s.radio_seq += 1;
         s.queue = vec![t.clone()];
@@ -1115,7 +1158,7 @@ fn play_with_radio(t: Track) {
     });
     render_play_state();
     spawn(async move {
-        let similar: Vec<Track> = invoke::<Vec<Track>>("song_radio", json!({ "id": t.id }))
+        let similar: Vec<TrackItem> = invoke::<Vec<TrackItem>>("song_radio", json!({ "id": t.id }))
             .await
             .unwrap_or_default()
             .into_iter()
@@ -1174,11 +1217,14 @@ fn draw_rows() {
 pub fn fix_list_window() {
     let main = main_el();
     let Some(top) = query(&main, ".tracks .trow-pad.top") else { return };
-    let rows = query_all(&main, ".tracks .trow[data-index]");
-    let measured = match (rows.first(), rows.get(1)) {
-        (Some(a), Some(b)) => b.get_bounding_client_rect().top() - a.get_bounding_client_rect().top(),
-        _ => 0.0,
-    };
+    // a row's height: from the first drawn row to the one after it (two elements are
+    // looked up, not all the hundred rows)
+    let measured = query(&main, ".tracks .trow[data-index]")
+        .and_then(|a| {
+            let b = a.next_element_sibling().filter(|b| b.has_attribute("data-index"))?;
+            Some(b.get_bounding_client_rect().top() - a.get_bounding_client_rect().top())
+        })
+        .unwrap_or(0.0);
     let (len, win, old_h) = st(|s| (s.view.shown.as_ref().map(Vec::len).unwrap_or(0), s.view.win, s.view.row_h));
     if len <= views::WINDOW_FROM {
         return;
@@ -1279,7 +1325,7 @@ pub fn open_album(uri: String) {
     });
 }
 
-pub fn open_radio(t: Track) {
+pub fn open_radio(t: TrackItem) {
     let view = st(|s| {
         let mut v = s.new_view("list");
         v.kind = "radio".into();
@@ -1292,7 +1338,7 @@ pub fn open_radio(t: Track) {
     let seq = view.seq;
     go(view, true);
     spawn(async move {
-        match invoke::<Vec<Track>>("song_radio", json!({ "id": t.id })).await {
+        match invoke::<Vec<TrackItem>>("song_radio", json!({ "id": t.id })).await {
             Ok(tracks) => {
                 st(|s| {
                     s.cache_tracks(&tracks);
@@ -1338,7 +1384,7 @@ pub fn open_card(uri: String) {
 // ---------- recently played, queue ----------
 
 pub fn open_recent() {
-    let history: Vec<Track> = store_get("history", vec![]);
+    let history: Vec<TrackItem> = store_get("history", vec![]);
     let view = st(|s| {
         let mut v = s.new_view("recent");
         v.title = "Recently played".into();
@@ -1351,6 +1397,7 @@ pub fn open_recent() {
     spawn(async move {
         match invoke::<Vec<Card>>("recent_spotify", json!({})).await {
             Ok(cards) => st(|s| {
+                forget_old_cards(s);
                 for c in &cards {
                     s.cards.insert(c.uri.clone(), c.clone());
                 }
@@ -1389,7 +1436,7 @@ async fn refresh_queue() {
         return;
     }
     if !missing.is_empty() {
-        if let Ok(list) = invoke::<Vec<Track>>("tracks_info", json!({ "uris": missing })).await {
+        if let Ok(list) = invoke::<Vec<TrackItem>>("tracks_info", json!({ "uris": missing })).await {
             st(|s| s.cache_tracks(&list));
         }
     }
@@ -1620,9 +1667,9 @@ pub fn remove_playlist(p: Playlist) {
     });
 }
 
-pub fn add_all_to_queue(tracks: Vec<Track>) {
+pub fn add_all_to_queue(tracks: Vec<TrackItem>) {
     spawn(async move {
-        let list: Vec<Track> = tracks.into_iter().take(50).collect();
+        let list: Vec<TrackItem> = tracks.into_iter().take(50).collect();
         toast(format!("adding {} songs to the queue...", list.len()));
         for t in &list {
             if let Err(e) = invoke_unit("add_to_queue", json!({ "uri": t.uri })).await {
@@ -1633,7 +1680,7 @@ pub fn add_all_to_queue(tracks: Vec<Track>) {
     });
 }
 
-pub fn add_to_playlist(p: Playlist, t: Track) {
+pub fn add_to_playlist(p: Playlist, t: TrackItem) {
     spawn(async move {
         match invoke_unit("playlist_add", json!({ "playlist": p.id, "uri": t.uri })).await {
             Ok(()) => {
@@ -1659,7 +1706,7 @@ pub fn add_to_playlist(p: Playlist, t: Track) {
     });
 }
 
-pub fn remove_from_playlist(t: Track) {
+pub fn remove_from_playlist(t: TrackItem) {
     let (id, title, seq) = st(|s| (s.view.id.clone(), s.view.title.clone(), s.view.seq));
     spawn(async move {
         match invoke_unit("playlist_remove", json!({ "playlist": id, "uri": t.uri })).await {
@@ -1684,7 +1731,7 @@ pub fn remove_from_playlist(t: Track) {
     });
 }
 
-pub fn add_to_queue(t: Track) {
+pub fn add_to_queue(t: TrackItem) {
     spawn(async move {
         match invoke_unit("add_to_queue", json!({ "uri": t.uri })).await {
             Ok(()) => {
@@ -1749,7 +1796,7 @@ fn check_sleep_on_track_change(uri: &str) {
 
 // ---------- lyrics ----------
 
-async fn load_lyrics(t: Track) {
+async fn load_lyrics(t: TrackItem) {
     let lines = invoke::<Option<Vec<LyricLine>>>("lyrics", json!({ "id": t.id })).await.ok().flatten();
     let still = st(|s| s.now.as_ref().map(|n| n.id == t.id).unwrap_or(false));
     if !still {
@@ -1834,7 +1881,7 @@ pub fn play_featured() {
         let Some(pl) = pl else {
             let liked = match st(|s| s.liked.clone()) {
                 Some(l) => l,
-                None => match invoke::<Vec<Track>>("liked", json!({})).await {
+                None => match invoke::<Vec<TrackItem>>("liked", json!({})).await {
                     Ok(l) => {
                         st(|s| s.liked = Some(l.clone()));
                         l
@@ -1845,7 +1892,7 @@ pub fn play_featured() {
             return play_from(liked, 0, "Liked Songs", Some("liked".into()));
         };
         toast(format!("playing {} ♡", pl.name));
-        match invoke::<Vec<Track>>("playlist_tracks", json!({ "id": pl.id })).await {
+        match invoke::<Vec<TrackItem>>("playlist_tracks", json!({ "id": pl.id })).await {
             Ok(tracks) if !tracks.is_empty() => {
                 let start = if st(|s| s.shuffle) { (js_sys::Math::random() * tracks.len() as f64) as usize } else { 0 };
                 play_from(tracks, start, &pl.name, Some(format!("spotify:playlist:{}", pl.id)));
@@ -1933,9 +1980,33 @@ fn redraw_banner_controls() {
     }
 }
 
+/// The custom banner picture is 0.3-1 MB of text (a data URL). It is handed to the
+/// page once, as the CSS variable `--banner` that `.hero-art` paints, instead of
+/// being written into the home page's HTML on every draw. The small store flag
+/// "bannerOn" tells the pages whether there is one. Called at start (before the
+/// first draw) and whenever the saved banner changes.
+pub fn apply_banner() {
+    // (a picture made by `downscale` is plain base64; anything else must at least
+    // not end the `url('...')` it is put in)
+    let pic = store_get::<Option<String>>("banner", None).filter(|p| !p.contains(['\'', '\\', '\n']));
+    if let Some(root) = document().document_element() {
+        let style = root.unchecked_ref::<web_sys::HtmlElement>().style();
+        let _ = match &pic {
+            Some(p) => style.set_property("--banner", &format!("url('{p}')")),
+            None => style.remove_property("--banner").map(|_| ()),
+        };
+    }
+    if pic.is_some() {
+        store_set("bannerOn", &true);
+    } else {
+        store_remove("bannerOn");
+    }
+}
+
 pub fn reset_banner() {
     store_remove("banner");
     store_remove("bannerTitle");
+    apply_banner();
     st(|s| s.pending_banner = None);
     crate::customize::forget_drafts();
     toast("banner reset ♡");
@@ -1947,7 +2018,11 @@ pub fn save_banner() {
         store_set("bannerTitle", &title);
     }
     let fits = match st(|s| s.pending_banner.take()) {
-        Some(b) => store_set("banner", &b),
+        Some(b) => {
+            let fits = store_set("banner", &b);
+            apply_banner();
+            fits
+        }
         None => true,
     };
     crate::customize::forget_drafts();
@@ -2051,7 +2126,7 @@ async fn load_library() {
         render();
     }
     spawn(async {
-        if let Ok(list) = invoke::<Vec<Track>>("liked", json!({})).await {
+        if let Ok(list) = invoke::<Vec<TrackItem>>("liked", json!({})).await {
             st(|s| {
                 s.cache_tracks(&list);
                 for t in &list {

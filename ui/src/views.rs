@@ -15,6 +15,24 @@ pub fn img(url: &Option<String>) -> String {
     esc(url.as_deref().filter(|u| !u.is_empty()).unwrap_or(PLACEHOLDER))
 }
 
+/// Spotify keeps an album cover in three sizes; their addresses differ in this part only.
+const COVER_300: &str = "/image/ab67616d00001e02";
+const COVER_64: &str = "/image/ab67616d00004851";
+
+/// May song rows show the 64 px covers? A row's cover is 44 px wide, which is at most
+/// 64 real pixels while the screen magnifies up to about 1.45x. Past that (the 1.5x
+/// common on a 1440p screen) the 300 px one stays: a stretched picture looks soft.
+pub fn small_thumbs() -> bool {
+    crate::util::window().device_pixel_ratio() * 44.0 <= 64.0
+}
+
+/// A song row's cover. `small` (see `small_thumbs`) asks for the 64 px file: a
+/// 300 px one takes about twenty times the memory once it is on screen.
+pub fn thumb(url: &Option<String>, small: bool) -> String {
+    let u = img(url);
+    if small && u.contains(COVER_300) { u.replacen(COVER_300, COVER_64, 1) } else { u }
+}
+
 pub fn loading_html(text: &str) -> String {
     format!(r#"<div class="empty"><img class="loading-art" src="art/icons/loading.png" alt="">{text}</div>"#)
 }
@@ -55,13 +73,20 @@ pub fn explicit_flag(t: &Track) -> &'static str {
     }
 }
 
+/// What the liked mark of a row says when pointed at.
+pub fn like_tip(saved: bool) -> &'static str {
+    if saved { "remove from Liked Songs" } else { "save to Liked Songs" }
+}
+
+/// (The buttons of a row carry `data-tip` and `aria-label` themselves: a `title`
+/// would make tips.rs rewrite three attributes on every row after every redraw.)
 pub fn like_button(s: &State, t: &Track, i: usize) -> String {
     let saved = s.saved.contains(&t.id);
     format!(
-        r#"<button class="tlike {}" data-like="{i}" title="{}">{}</button>"#,
+        r#"<button class="tlike {}" data-like="{i}" data-tip="{tip}" aria-label="{tip}">{}</button>"#,
         if saved { "on" } else { "" },
-        if saved { "remove from Liked Songs" } else { "save to Liked Songs" },
         like_mark(saved),
+        tip = like_tip(saved),
     )
 }
 
@@ -160,8 +185,11 @@ fn pad(class: &str, rows: usize, h: f64) -> String {
 
 /// Song rows like Spotify's: ▶ on hover, liked mark, time, "•••".
 /// `offset` numbers the rows when one list is split into sections (the queue).
-pub fn tracks_html(s: &State, tracks: &[Track], o: &RowOpts) -> String {
-    let cur = s.now.as_ref().map(|t| t.uri.clone());
+pub fn tracks_html(s: &State, tracks: &[TrackItem], o: &RowOpts) -> String {
+    let cur = s.now.as_ref().map(|t| t.uri.as_str());
+    let small = small_thumbs();
+    // (the same two pictures on every row: made once)
+    let (play, dots) = (icon("play"), icon("dots"));
     let cell = |shown: bool, html: &str| if shown { html.to_string() } else { String::new() };
     let mut html = format!(r#"<div class="tracks" style="--cols: {}">"#, grid_cols(o));
     if o.head {
@@ -185,26 +213,25 @@ pub fn tracks_html(s: &State, tracks: &[Track], o: &RowOpts) -> String {
     };
     for (n, t) in tracks.iter().enumerate().take(end).skip(first) {
         let i = n + o.offset;
-        let playing = cur.as_deref() == Some(t.uri.as_str());
+        let playing = cur == Some(t.uri.as_str());
         let album_cell = match &t.album_uri {
             Some(u) => format!(r#"<span class="alink" data-album="{}">{}</span>"#, esc(u), esc(&t.album)),
             None => esc(&t.album),
         };
         html.push_str(&format!(
             r#"<div class="trow {playing_cls}{selected_cls}" data-index="{i}" data-n="{num}">
-        <div class="tnum"><span class="n">{numtxt}</span><button class="tplay" data-play="{i}" title="play {name}">{play}</button></div>
+        <div class="tnum"><span class="n">{numtxt}</span><button class="tplay" data-play="{i}" data-tip="play {name}" aria-label="play {name}">{play}</button></div>
         <div class="tmain"><img src="{img}" alt="" loading="lazy"><div class="ttext"><div class="tname">{name}</div><div class="tartist">{flag}{artists}</div></div></div>
         {album}{date}{pop}{rate}{queue_btn}{like}
         <div class="tdur">{dur}</div>
-        <button class="tmore" data-more="{i}" title="more options for {name}">{dots}</button>{remove_btn}
+        <button class="tmore" data-more="{i}" data-tip="more options for {name}" aria-label="more options for {name}">{dots}</button>{remove_btn}
       </div>"#,
             playing_cls = if playing { "playing" } else { "" },
             selected_cls = if o.selected == Some(i) { " selected" } else { "" },
             num = n + 1,
             numtxt = if playing { "♪".to_string() } else { (n + 1).to_string() },
             name = esc(&t.name),
-            play = icon("play"),
-            img = img(&t.image),
+            img = thumb(&t.image, small),
             flag = explicit_flag(t),
             artists = artist_links(t),
             album = if o.album { format!(r#"<div class="talbum">{album_cell}</div>"#) } else { String::new() },
@@ -215,7 +242,6 @@ pub fn tracks_html(s: &State, tracks: &[Track], o: &RowOpts) -> String {
             remove_btn = cell(o.remove_btn, r#"<div class="tremove"></div>"#),
             like = like_button(s, t, i),
             dur = fmt(t.duration_ms),
-            dots = icon("dots"),
         ));
     }
     if let Some((_, b, h)) = o.window {
@@ -246,12 +272,11 @@ fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 /// What the rows show: the list filtered by the search box and sorted.
-pub fn shown_tracks(v: &View) -> Vec<Track> {
-    let mut list = v.tracks.clone().unwrap_or_default();
+pub fn shown_tracks(v: &View) -> Vec<TrackItem> {
     let q = v.filter_text.trim().to_lowercase();
-    if !q.is_empty() {
-        list.retain(|t| format!("{} {} {}", t.name, t.artists, t.album).to_lowercase().contains(&q));
-    }
+    // (only the songs that match are copied, not the whole list first)
+    let matches = |t: &&TrackItem| q.is_empty() || format!("{} {} {}", t.name, t.artists, t.album).to_lowercase().contains(&q);
+    let mut list: Vec<TrackItem> = v.tracks.iter().flatten().filter(matches).cloned().collect();
     // text sorts keep songs with no name / artist / album at the end
     let text = |a: &str, b: &str| a.is_empty().cmp(&b.is_empty()).then_with(|| locale_cmp(a, b));
     match v.sort_key.as_str() {
@@ -298,7 +323,7 @@ fn list_tools_html(v: &View) -> String {
 }
 
 /// Only the rows (used while typing in the list's search box).
-pub fn rows_html(s: &State, shown: &[Track]) -> String {
+pub fn rows_html(s: &State, shown: &[TrackItem]) -> String {
     if shown.is_empty() {
         return r#"<div class="tracks"><div class="empty small">no songs match (｡•́︿•̀｡)</div></div>"#.into();
     }
@@ -316,10 +341,11 @@ pub fn featured_playlist(s: &State) -> Option<Playlist> {
 }
 
 fn hero_html(s: &State) -> String {
-    let custom: Option<String> = store_get("banner", None);
+    // (the picture itself is the CSS variable --banner, see app::apply_banner)
+    let custom: bool = store_get("bannerOn", false);
     let banner_title: String = store_get("bannerTitle", String::new());
     // default look: the Boykisser Mix artwork (title & play button are painted into the picture)
-    if custom.is_none() && banner_title.is_empty() {
+    if !custom && banner_title.is_empty() {
         let name = featured_playlist(s).map(|p| p.name).unwrap_or_else(|| "Liked Songs".into());
         return format!(
             r#"<section class="hero art-hero" style="background-image:url('art/boykisser-banner.jpg')">
@@ -337,17 +363,16 @@ fn hero_html(s: &State) -> String {
         banner_title.clone()
     };
     let pl = s.playlists.first();
-    let art = match &custom {
-        Some(c) => format!(r#"<div class="hero-art" style="background-image:url('{}')"></div>"#, esc(c)),
-        None => {
-            let covers: Vec<&Playlist> = s.playlists.iter().filter(|p| p.image.is_some()).take(2).collect();
-            let small = covers
-                .get(1)
-                .map(|p| format!(r#"<div class="sticker small" style="background-image:url('{}')"></div>"#, img(&p.image)))
-                .unwrap_or_default();
-            let big_img = covers.first().map(|p| img(&p.image)).unwrap_or_else(|| PLACEHOLDER.into());
-            format!(r#"<div class="hero-stickers">{small}<div class="sticker big" style="background-image:url('{big_img}')"></div></div>"#)
-        }
+    let art = if custom {
+        r#"<div class="hero-art"></div>"#.to_string()
+    } else {
+        let covers: Vec<&Playlist> = s.playlists.iter().filter(|p| p.image.is_some()).take(2).collect();
+        let small = covers
+            .get(1)
+            .map(|p| format!(r#"<div class="sticker small" style="background-image:url('{}')"></div>"#, img(&p.image)))
+            .unwrap_or_default();
+        let big_img = covers.first().map(|p| img(&p.image)).unwrap_or_else(|| PLACEHOLDER.into());
+        format!(r#"<div class="hero-stickers">{small}<div class="sticker big" style="background-image:url('{big_img}')"></div></div>"#)
     };
     let deco: String = [
         ('s', 3, 10, 22), ('s', 30, 6, 16), ('s', 58, 70, 28), ('s', 88, 12, 20), ('s', 46, 22, 14), ('s', 93, 70, 26),
@@ -493,17 +518,17 @@ fn list_html(s: &State, v: &View) -> String {
         "radio" => "song radio",
         _ => "",
     };
-    let tracks = v.tracks.clone().unwrap_or_default();
+    let tracks: &[TrackItem] = v.tracks.as_deref().unwrap_or(&[]);
     let body = if v.loading {
         loading()
     } else if tracks.is_empty() {
         empty_html("nothing here yet~")
     } else {
-        let shown = v.shown.clone().unwrap_or_default();
+        let shown: &[TrackItem] = v.shown.as_deref().unwrap_or(&[]);
         if shown.is_empty() {
             r#"<div class="tracks"><div class="empty small">no songs match (｡•́︿•̀｡)</div></div>"#.to_string()
         } else {
-            tracks_html(s, &shown, &row_opts(s, v, shown.len()))
+            tracks_html(s, shown, &row_opts(s, v, shown.len()))
         }
     };
     let total: f64 = tracks.iter().map(|t| t.duration_ms).sum();
@@ -598,7 +623,7 @@ fn search_html(s: &State, v: &View) -> String {
                         esc(&t.name)
                     )
                 });
-                let first4: Vec<Track> = r.tracks.iter().take(4).cloned().collect();
+                let first4 = &r.tracks[..r.tracks.len().min(4)];
                 format!(
                     r#"<div class="search-top">
         {}
@@ -607,7 +632,7 @@ fn search_html(s: &State, v: &View) -> String {
       {}
       {}"#,
                     top.unwrap_or_default(),
-                    tracks_html(s, &first4, &RowOpts { album: false, head: false, ..Default::default() }),
+                    tracks_html(s, first4, &RowOpts { album: false, head: false, ..Default::default() }),
                     if r.artists.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Artists"), r.artists.iter().take(6).map(card_html2).collect::<String>()) },
                     if r.albums.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Albums"), r.albums.iter().take(6).map(card_html2).collect::<String>()) },
                 )
@@ -623,7 +648,7 @@ fn recent_html(s: &State, v: &View) -> String {
         Some(c) if !c.is_empty() => format!(r#"<div class="cards">{}</div>"#, c.iter().map(card_html2).collect::<String>()),
         Some(_) => format!(r#"<div class="empty small">{}</div>"#, esc(v.error.as_deref().unwrap_or("nothing yet~"))),
     };
-    let tracks = v.tracks.clone().unwrap_or_default();
+    let tracks: &[TrackItem] = v.tracks.as_deref().unwrap_or(&[]);
     format!(
         r#"<div class="list-head"><div class="list-cover recent-art">{}</div><div>
       <div class="list-kind">history</div>
@@ -634,21 +659,19 @@ fn recent_html(s: &State, v: &View) -> String {
     {}"#,
         icon("pie"),
         list_more("your history", "head-more"),
-        if tracks.is_empty() { String::new() } else { format!("{}{}", section_head("Songs you played here"), tracks_html(s, &tracks, &RowOpts::default())) }
+        if tracks.is_empty() { String::new() } else { format!("{}{}", section_head("Songs you played here"), tracks_html(s, tracks, &RowOpts::default())) }
     )
 }
 
 /// The queue page; also returns the rows' tracks (queued songs, then the rest).
-pub fn queue_html(s: &State) -> (String, Vec<Track>) {
-    let queued: Vec<Track> = s.queue_uris.iter().filter_map(|u| s.cache.get(u).cloned()).collect();
-    let rest: Vec<Track> = s
+pub fn queue_html(s: &State) -> (String, Vec<TrackItem>) {
+    let queued: Vec<TrackItem> = s.queue_uris.iter().filter_map(|u| s.cache.get(u).cloned()).collect();
+    let rest: Vec<TrackItem> = s
         .next_uris
         .iter()
         .filter(|u| !s.queue_uris.contains(u))
         .filter_map(|u| s.cache.get(u).cloned())
         .collect();
-    let mut rows = queued.clone();
-    rows.extend(rest.iter().cloned());
     let now = s.now.as_ref().map(|t| {
         let album = match &t.album_uri {
             Some(u) => format!(r#"<span class="alink" data-album="{}">{}</span>"#, esc(u), esc(&t.album)),
@@ -661,7 +684,7 @@ pub fn queue_html(s: &State) -> (String, Vec<Track>) {
         <div></div><div class="tdur">{}</div><div></div></div></div>"#,
             section_head("Now playing"),
             grid_cols(&RowOpts::default()),
-            img(&t.image),
+            thumb(&t.image, small_thumbs()),
             esc(&t.name),
             explicit_flag(t),
             artist_links(t),
@@ -683,7 +706,7 @@ pub fn queue_html(s: &State) -> (String, Vec<Track>) {
             Some(n) => format!("playing on {}", esc(n)),
             None => "nothing is playing".into(),
         },
-        now = now.clone().unwrap_or_default(),
+        now = now.as_deref().unwrap_or_default(),
         queued = if queued.is_empty() {
             String::new()
         } else {
@@ -704,8 +727,11 @@ pub fn queue_html(s: &State) -> (String, Vec<Track>) {
                 tracks_html(s, &rest, &RowOpts { head: false, offset: queued.len(), ..Default::default() })
             )
         },
-        empty = if now.is_none() && rows.is_empty() { empty_html("play something and it shows up here~") } else { String::new() },
+        empty = if now.is_none() && queued.is_empty() && rest.is_empty() { empty_html("play something and it shows up here~") } else { String::new() },
     );
+    // the rows' songs in the order they are numbered (the two lists are not copied)
+    let mut rows = queued;
+    rows.extend(rest);
     (html, rows)
 }
 
@@ -797,40 +823,32 @@ fn lyrics_view_html(s: &State) -> String {
 
 /// The main panel for the current page. Also fills `view.shown` / queue rows.
 pub fn page_html(s: &mut State) -> String {
-    let name = s.view.name.clone();
-    match name.as_str() {
+    // The page is taken out of the state while its HTML is made and put back after,
+    // so its lists are not copied. Until then `s.view` is empty: everything below
+    // gets the page as `v`.
+    let mut v = std::mem::take(&mut s.view);
+    let html = match v.name.as_str() {
         "home" => home_html(s),
         "library" => library_html(s),
         "list" => {
-            if s.view.tracks.is_some() && !s.view.loading {
-                s.view.shown = Some(shown_tracks(&s.view));
+            if v.tracks.is_some() && !v.loading {
+                v.shown = Some(shown_tracks(&v));
             }
-            let v = s.view.clone();
             list_html(s, &v)
         }
         "queue" => {
             let (html, rows) = queue_html(s);
-            s.view.tracks = Some(rows);
-            s.view.shown = None;
+            v.tracks = Some(rows);
+            v.shown = None;
             html
         }
         "lyrics" => lyrics_view_html(s),
-        "artist" => {
-            let v = s.view.clone();
-            artist_html(s, &v)
-        }
-        "search" => {
-            let v = s.view.clone();
-            search_html(s, &v)
-        }
-        "recent" => {
-            let v = s.view.clone();
-            recent_html(s, &v)
-        }
-        "customize" => {
-            let v = s.view.clone();
-            crate::customize::html(s, &v)
-        }
+        "artist" => artist_html(s, &v),
+        "search" => search_html(s, &v),
+        "recent" => recent_html(s, &v),
+        "customize" => crate::customize::html(s, &v),
         _ => String::new(),
-    }
+    };
+    s.view = v;
+    html
 }
