@@ -1,6 +1,7 @@
 //! The little endless motions: the buddy swaying (and bopping while music plays,
 //! with a floating note), the DJ X badge glowing, the panels' ears twitching and the
-//! banner's stars twinkling.
+//! banner's stars twinkling; and, with "pretty lyrics" on, the lyrics page's blurred
+//! cover drifting, its line filling up as it is sung and its interludes' marks.
 //!
 //! They used to be endless CSS animations. Those redraw at the screen's refresh rate
 //! (240 times a second on a 240 Hz screen) for as long as they run, which kept
@@ -58,6 +59,20 @@ struct Found {
     hopping: Vec<Element>,
     /// the banner's stars
     stars: Vec<Element>,
+    /// what "pretty lyrics" moves, while the lyrics page shows lines that it draws
+    lyrics: Option<Lyrics>,
+}
+
+/// What "pretty lyrics" moves on the lyrics page.
+struct Lyrics {
+    /// the blurred cover behind the lines
+    bg: Option<Element>,
+    /// the line that is sung now
+    now: Option<Element>,
+    /// the three marks of the interlude after it, when it has one
+    marks: Vec<Element>,
+    /// what was written last: to the line, then to each mark (the same is not written twice)
+    last: [String; 4],
 }
 
 thread_local! {
@@ -75,6 +90,15 @@ thread_local! {
     /// "Lite mode" is on (the extension's switch, kept here so a frame need not ask
     /// the state): the ears and the banner's stars are hidden and not moved
     static LITE: Cell<bool> = const { Cell::new(false) };
+    /// "pretty lyrics" is on (kept here like `LITE`): while it is off the frames
+    /// never look for the lyrics page
+    static PRETTY: Cell<bool> = const { Cell::new(false) };
+}
+
+/// "Pretty lyrics" on / off. Called by the extension's switch, and once at start.
+pub fn set_pretty(on: bool) {
+    PRETTY.with(|p| p.set(on));
+    look_again();
 }
 
 /// Lite mode on / off: <html> gets the class `lite` (style.css hides the ears and
@@ -143,6 +167,93 @@ fn look(plain: bool, lite: bool) -> Found {
         beating: doc_query_all(".overlay:not(.hidden) .login-heart, .bell-dot:not(.hidden)"),
         hopping: if plain { Vec::new() } else { doc_query_all(".loading-art") },
         stars: if plain || lite { Vec::new() } else { doc_query_all(".hero-deco .s") },
+        lyrics: if PRETTY.with(|p| p.get()) { look_lyrics() } else { None },
+    }
+}
+
+/// What "pretty lyrics" has to move right now. `None` on every other page, and
+/// while the lyrics page has no lines that move with the song.
+fn look_lyrics() -> Option<Lyrics> {
+    let view = try_el("lyrics-view").filter(|v| has_class(v, "pretty"))?;
+    let line = st(|s| s.last_line);
+    Some(Lyrics {
+        bg: doc_query_all(".lyr-bg img").into_iter().next(),
+        now: query(&view, "p.now"),
+        marks: query_all(&view, &format!(r#"p.interlude[data-gap="{line}"] .lyr-mark"#)),
+        last: Default::default(),
+    })
+}
+
+/// How full a mark of an interlude looks: a drawn one shows one of its three
+/// pictures (empty, half, full), a heart gets brighter (style.css reads `--f`).
+fn fill_mark(mark: &Element, fill: f64) -> (&'static str, String) {
+    if mark.tag_name() == "IMG" {
+        let frame = if fill >= 1.0 { 3 } else if fill > 0.3 { 2 } else { 1 };
+        ("src", format!("art/icons/interlude-{frame}.png"))
+    } else {
+        ("--f", format!("{fill:.2}"))
+    }
+}
+
+/// A drawn mark shows the picture `src`. Written only when it is another one: a
+/// picture that is given its own address again is loaded again.
+fn show_picture(mark: &Element, src: &str) {
+    if attr(mark, "src").as_deref() != Some(src) {
+        let _ = mark.set_attribute("src", src);
+    }
+}
+
+/// The line that is sung changed on the lyrics page (`view`; app::sync_lyrics
+/// calls this only while "pretty lyrics" is on): the interludes before it stand
+/// filled, the ones after it empty, and the frames find the new line.
+pub fn lyrics_line(view: &Element, line: i64) {
+    for p in query_all(view, "p.interlude") {
+        let after: i64 = attr(&p, "data-gap").and_then(|v| v.parse().ok()).unwrap_or(i64::MAX);
+        toggle(&p, "past", after < line);
+        for mark in query_all(&p, ".lyr-mark") {
+            match fill_mark(&mark, if after < line { 1.0 } else { 0.0 }) {
+                ("src", picture) => show_picture(&mark, &picture),
+                // (a heart's look comes from the style sheet again)
+                (prop, _) => {
+                    if let Some(h) = mark.dyn_ref::<web_sys::HtmlElement>() {
+                        let _ = h.style().remove_property(prop);
+                    }
+                }
+            }
+        }
+    }
+    look_again();
+}
+
+/// One frame of "pretty lyrics", 15 times a second: the cover drifts, the line
+/// that is sung fills from its start to its end, the marks of an interlude fill
+/// one after the other.
+fn draw_lyrics(l: &mut Lyrics, t: f64) {
+    if let Some(bg) = &l.bg {
+        // a slow round: a little to the sides, up and down, and one turn in four minutes
+        let (x, y, turn) = (40.0 * (t / 11.0).sin(), 28.0 * (t / 7.0).cos(), (t * 1.5) % 360.0);
+        set(bg, "transform", &format!("translate({x:.1}px, {y:.1}px) rotate({turn:.2}deg) scale(8)"));
+    }
+    let Some(place) = st(|s| crate::lyrics::place(s)) else { return };
+    if let Some(now) = &l.now {
+        let fill = format!("{:.3}", place.fill);
+        if l.last[0] != fill {
+            set(now, "--p", &fill);
+            l.last[0] = fill;
+        }
+    }
+    let Some(gap) = place.gap else { return };
+    for (i, mark) in l.marks.iter().take(3).enumerate() {
+        let (prop, value) = fill_mark(mark, (gap * 3.0 - i as f64).clamp(0.0, 1.0));
+        if l.last[i + 1] == value {
+            continue;
+        }
+        if prop == "src" {
+            show_picture(mark, &value);
+        } else {
+            set(mark, prop, &value);
+        }
+        l.last[i + 1] = value;
     }
 }
 
@@ -180,6 +291,14 @@ fn frame() {
             FOUND.with(|f| *f.borrow_mut() = look(plain, lite));
         }
         FOUND.with(|f| draw_found(&f.borrow(), t));
+        // "pretty lyrics": 15 times a second, and only while the lyrics page is found
+        if n % 2 == 0 {
+            FOUND.with(|f| {
+                if let Some(l) = f.borrow_mut().lyrics.as_mut() {
+                    draw_lyrics(l, t);
+                }
+            });
+        }
         draw_buddy(c, t, vibing, dj, plain);
         // (an ear caught in a twitch when Lite mode comes on is set back to rest
         // by this call, like one in the Spotify look)
@@ -327,6 +446,7 @@ pub fn start() {
     CHROME.with(|c| *c.borrow_mut() = Some(chrome));
     // Lite mode as it was left (after this only its switch says so: ext::toggled)
     set_lite(st(|s| s.ext.contains("lite")));
+    set_pretty(st(|s| s.ext.contains("pretty-lyrics")));
 
     // no frames while nobody can see them (the window is minimized, or the page is in
     // a browser tab in the background); back on screen everything is drawn at once

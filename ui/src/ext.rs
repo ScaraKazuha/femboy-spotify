@@ -139,11 +139,41 @@ pub const EXTS: &[Ext] = &[
         labs: true,
         network: false,
     },
+    Ext {
+        id: "pretty-lyrics",
+        name: "Pretty lyrics",
+        desc: "on the lyrics page: the cover drifts behind the lines as a soft blur, the line that is sung fills up from left to right, and a long pause shows three hearts filling",
+        icon: "mic",
+        default_on: false,
+        labs: true,
+        network: false,
+    },
+    Ext {
+        id: "romanize",
+        name: "Romanize lyrics",
+        desc: "Korean (Hangul) and Japanese kana lines get their reading in Latin letters underneath, worked out on this computer. Kanji and Chinese are not covered",
+        icon: "mic",
+        default_on: false,
+        labs: true,
+        network: false,
+    },
+    Ext {
+        id: "lrclib",
+        name: "Find missing lyrics on LRCLIB",
+        desc: "when Spotify has no lyrics for a song, its title, artist, album and length are sent to lrclib.net to look for some there",
+        icon: "mic",
+        default_on: false,
+        labs: true,
+        network: true,
+    },
 ];
 
 /// Where an extension with `network` sends data (shown as "sends data to ...").
-pub fn sends_to(_id: &str) -> &'static str {
-    "another site"
+pub fn sends_to(id: &str) -> &'static str {
+    match id {
+        "lrclib" => "lrclib.net",
+        _ => "another site",
+    }
 }
 
 /// Is the extension on? Uses `st`: never call it inside an `st` closure (use `is_on`).
@@ -367,6 +397,14 @@ pub fn toggled(id: &str, on: bool) {
     if id == "lite" {
         crate::motion::set_lite(on);
     }
+    // (the same for "pretty lyrics"; the lyrics page itself is drawn again by `set`)
+    if id == "pretty-lyrics" {
+        crate::motion::set_pretty(on);
+    }
+    // switched on while a song without lyrics plays: LRCLIB is asked for it now
+    if id == "lrclib" && on {
+        app::lrclib_retry();
+    }
     // the wheel's listeners and the number next to the volume bar come and go
     if id == "wheel-volume" {
         crate::events::set_wheel(on);
@@ -387,13 +425,17 @@ pub fn toggled(id: &str, on: bool) {
 thread_local! {
     /// "cover colours are not available here" was said (once is enough)
     static COVER_TOLD: Cell<bool> = const { Cell::new(false) };
+    /// the song whose cover could not be read (""; none): the colour Spotify gives
+    /// its lyrics is taken in its place, once the lyrics are here
+    static COVER_FAILED: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
 /// Takes the accent colour from the song's cover: one small picture is loaded and
 /// looked at per song, nothing runs in between. When the picture cannot be read
 /// (it did not load, or its site does not let a page look at its pixels) the
-/// colours stay as they are and a toast says so once.
+/// colour of the song's lyrics is taken, if they came with one (`lyrics_colour`).
 fn follow_cover(t: &Track) {
+    COVER_FAILED.with(|f| f.borrow_mut().clear());
     let Some(url) = t.image.as_deref().filter(|u| !u.is_empty()).map(crate::views::small_cover) else { return };
     let uri = t.uri.clone();
     crate::util::spawn(async move {
@@ -405,10 +447,40 @@ fn follow_cover(t: &Track) {
         }
         match colour {
             Some(c) => crate::theme::set_cover(Some(crate::color::pastel(c))),
-            None if !COVER_TOLD.with(|c| c.replace(true)) => toast("cover colours are not available here"),
-            None => {}
+            None => {
+                COVER_FAILED.with(|f| *f.borrow_mut() = uri);
+                lyrics_colour();
+            }
         }
     });
+}
+
+/// The cover of the song that plays gave no colour: the background Spotify gives
+/// its lyrics is used. Nothing is done while the lyrics are still on their way
+/// (`lyrics_ready` comes back here). When they have no colour either, the colours
+/// stay as they are and a toast says so once.
+fn lyrics_colour() {
+    let colour = st(|s| {
+        // (the switch may have gone off while the lyrics were on their way)
+        let t = s.now.as_ref().filter(|t| is_on(s, "cover-colours") && COVER_FAILED.with(|f| *f.borrow() == t.uri))?;
+        // (None: not that song, or its lyrics are not here yet)
+        (s.lyrics_for.as_deref() == Some(t.id.as_str())).then(|| s.lyr.bg.as_deref().and_then(crate::color::parse))
+    });
+    let Some(colour) = colour else { return };
+    COVER_FAILED.with(|f| f.borrow_mut().clear());
+    match colour {
+        Some(c) => crate::theme::set_cover(Some(crate::color::pastel(c))),
+        None if !COVER_TOLD.with(|c| c.replace(true)) => toast("cover colours are not available here"),
+        None => {}
+    }
+}
+
+/// The lyrics of the song that plays arrived, or it is known to have none.
+pub fn lyrics_ready() {
+    // (only "cover colours" waits for them, and only when the cover gave nothing)
+    if COVER_FAILED.with(|f| !f.borrow().is_empty()) {
+        lyrics_colour();
+    }
 }
 
 /// The colour of a picture: it is drawn 16 x 16 on a canvas that is never shown

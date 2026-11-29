@@ -71,6 +71,22 @@ pub struct LyricLine {
     pub words: String,
 }
 
+/// The lyrics of a song as the app's side sends them (Spotify's, or LRCLIB's).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LyricsData {
+    pub lines: Vec<LyricLine>,
+    /// every line has its time in the song
+    pub synced: bool,
+    pub provider: String,
+    /// written right to left
+    pub rtl: bool,
+    /// Spotify's colours for these lyrics, "#rrggbb": the card, the lines, the line that is sung
+    pub bg: Option<String>,
+    pub text: Option<String>,
+    pub highlight: Option<String>,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Card {

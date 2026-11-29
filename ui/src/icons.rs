@@ -132,7 +132,6 @@ pub fn has_art(name: &str) -> bool {
 
 /// How many of <base>-1.png, <base>-2.png ... exist in a row (at most `max`):
 /// the frames of a little animation.
-#[allow(dead_code)] // first used by the pictures that move (the pet, the vinyl...)
 pub fn frames(base: &str, max: usize) -> usize {
     (1..=max).take_while(|i| has_art(&format!("{base}-{i}"))).count()
 }

@@ -188,6 +188,36 @@ impl HomeCfg {
     }
 }
 
+/// What is known about the lyrics in `State::lyrics` (all empty while there are none).
+#[derive(Clone, Debug, Default)]
+pub struct LyricsMeta {
+    /// every line has its time in the song
+    pub synced: bool,
+    /// who the words come from ("Musixmatch", "LRCLIB"...)
+    pub provider: String,
+    /// written right to left
+    pub rtl: bool,
+    /// Spotify's colours for these lyrics, each read as a colour and written again
+    /// as "#rrggbb": the card, the lines, the line that is sung
+    pub bg: Option<String>,
+    pub text: Option<String>,
+    pub highlight: Option<String>,
+}
+
+impl LyricsMeta {
+    pub fn of(d: &LyricsData) -> Self {
+        let colour = |c: &Option<String>| c.as_deref().and_then(crate::color::parse).map(crate::color::hex);
+        LyricsMeta {
+            synced: d.synced,
+            provider: d.provider.chars().filter(|c| !c.is_control()).take(40).collect(),
+            rtl: d.rtl,
+            bg: colour(&d.bg),
+            text: colour(&d.text),
+            highlight: colour(&d.highlight),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Sleep {
     pub until: f64,
@@ -229,6 +259,14 @@ pub struct State {
     pub lyrics: Option<Vec<LyricLine>>,
     pub lyrics_for: Option<String>,
     pub last_line: i64,
+    /// what is known about `lyrics`: synced or not, who they are from, their colours
+    pub lyr: LyricsMeta,
+    /// how the lyrics page is set (the store key "lyrics")
+    pub lyr_cfg: crate::lyrics::LyricsCfg,
+    /// the songs whose lyrics the user shifted (the store key "lyricsDelay")...
+    pub lyr_delays: crate::lyrics::Delays,
+    /// ...and the shift of the song that plays (ms; more = the words come earlier)
+    pub lyr_delay: f64,
     pub saved: HashSet<String>,
     pub cache: HashMap<String, TrackItem>,
     // Spotify Connect
@@ -323,6 +361,10 @@ impl State {
             lyrics: None,
             lyrics_for: None,
             last_line: -1,
+            lyr: LyricsMeta::default(),
+            lyr_cfg: crate::lyrics::LyricsCfg::load(),
+            lyr_delays: crate::lyrics::load_delays(),
+            lyr_delay: 0.0,
             saved: HashSet::new(),
             cache: HashMap::new(),
             devices: vec![],

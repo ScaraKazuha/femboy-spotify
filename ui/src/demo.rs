@@ -2,7 +2,9 @@
 //! screenshot): demo playlists and songs, and a pretend Spotify Connect device.
 //! `?shot` starts a song, `?update` shows an update, `?noplayer` the player setup,
 //! `?explicit=all` marks every song explicit (to try what skips them), `?songs=2000`
-//! makes the library that long (to try long lists and to measure memory).
+//! makes the library that long (to try long lists and to measure memory). Its songs
+//! have lyrics with their times, except "heart.exe" (lyrics without times) and "pink
+//! sky" (none).
 //!
 //! It keeps its own playlists and play queue while the page is open, and the app's
 //! store (kv_*) in localStorage under "kv:<name>".
@@ -145,6 +147,41 @@ pub fn tracks() -> Value {
             })
         })
         .collect()
+}
+
+/// The demo's lyrics: (when the line starts in ms, its words). Two pauses of more
+/// than five seconds, a line in Hangul and one in kana are in there to try "pretty
+/// lyrics" and "romanize" on.
+const LYRICS: [(u32, &str); 15] = [
+    (0, "this is a demo, no real lyrics here"),
+    (4000, "log in with Spotify to hear the music"),
+    (8000, "pink pink pink ♡"),
+    (12000, "la la la~"),
+    (21000, "사랑해 너를 ♡"),
+    (25000, "ありがとう、キャンディ"),
+    (29000, "strawberry milk in a paper cup"),
+    (33000, "cat ears on, volume up"),
+    (37000, "every pixel painted pink"),
+    (41000, "we dance until the battery dies"),
+    (49000, "la la la, la la la~"),
+    (53000, "one more time for the back row"),
+    (57000, "pink pink pink ♡"),
+    (61000, "good night, sleep tight"),
+    (65000, "(the demo has no more words)"),
+];
+
+/// The lyrics of the demo song `id` ("t0", "t1"...). Most songs have them with
+/// their times; of every eight songs the third ("heart.exe") has them without, and
+/// the fourth ("pink sky") has none.
+fn lyrics(id: &str) -> Value {
+    let n: usize = id.trim_start_matches('t').parse().unwrap_or(0);
+    let synced = match n % TRACKS.len() {
+        2 => false,
+        3 => return Value::Null,
+        _ => true,
+    };
+    let lines: Vec<Value> = LYRICS.iter().map(|(ms, words)| json!({ "start_ms": if synced { *ms } else { 0 }, "words": words })).collect();
+    json!({ "lines": lines, "synced": synced, "provider": "demo", "rtl": false, "bg": "#8d4b7c", "text": "#1b0f18", "highlight": "#ffffff" })
 }
 
 fn track_list() -> Vec<Value> {
@@ -347,12 +384,9 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
             Value::Null
         }
         "search" => matching(&s("q")),
-        "lyrics" => json!([
-            { "start_ms": 0, "words": "this is a demo, no real lyrics here" },
-            { "start_ms": 4000, "words": "log in with Spotify to hear the music" },
-            { "start_ms": 8000, "words": "pink pink pink ♡" },
-            { "start_ms": 12000, "words": "la la la~" },
-        ]),
+        "lyrics" => lyrics(&s("id")),
+        // (LRCLIB is never asked from the demo: it has nothing for anyone)
+        "lyrics_lrclib" => Value::Null,
         "remote_state" | "refresh_devices" => state(),
         "artist_page" => {
             let t = track_list();

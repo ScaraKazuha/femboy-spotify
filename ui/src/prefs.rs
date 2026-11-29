@@ -34,6 +34,8 @@ pub const KEYS: &[&str] = &[
     "npRemember",
     // the Shortcuts tab: the keys the user changed
     "keys",
+    // the lyrics page: the size of its letters, where its lines stand, the song's colours
+    "lyrics",
 ];
 
 /// Reads a value from the app's store (names: see KV_NAMES in src/main.rs). Nothing

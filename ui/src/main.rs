@@ -15,6 +15,7 @@ mod ext;
 mod hints;
 mod icons;
 mod keys;
+mod lyrics;
 mod menu;
 mod motion;
 mod pages;

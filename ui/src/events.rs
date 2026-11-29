@@ -191,9 +191,11 @@ fn main_click(e: Event) {
         return open_playlist_by_id(&val("data-playlist"));
     }
     if has("data-line") {
-        let ms = num(&el, "data-line").and_then(|i| st(|s| s.lyrics.as_ref().and_then(|l| l.get(i).map(|x| x.start_ms))));
-        if let Some(ms) = ms.filter(|m| *m > 0.0) {
-            seek_to(ms);
+        // (only lines that have their time carry `data-line`. Lyrics the user shifted
+        // are sung that much off their times: the song goes to where the line is sung)
+        let ms = num(&el, "data-line").and_then(|i| st(|s| s.lyrics.as_ref().and_then(|l| l.get(i).map(|x| x.start_ms - s.lyr_delay))));
+        if let Some(ms) = ms {
+            seek_to(ms.max(0.0));
         }
         return;
     }

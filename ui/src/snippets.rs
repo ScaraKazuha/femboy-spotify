@@ -112,13 +112,16 @@ pub const SNIPPETS: &[Snippet] = &[
         id: "centered-lyrics",
         name: "Centred lyrics",
         desc: "the lyrics page and the lyrics card, in the middle",
-        css: ".lyrics-view, .lyrics-lines { text-align: center; }",
+        // (the page is a column of its own width and its lines grow from where they
+        // stand: the column and the lines go to the middle too)
+        css: ".lyrics-view, .lyrics-lines { text-align: center; }\n.lyrics-view { margin-left: auto; margin-right: auto; }\n.lyrics-view p { margin-left: auto; margin-right: auto; transform-origin: center; }\n.lyrics-view p.interlude { justify-content: center; }",
     },
     Snippet {
         id: "bigger-lyrics",
         name: "Bigger lyrics",
         desc: "larger letters on the lyrics page and the lyrics card",
-        css: ".lyrics-view p { font-size: 44px; }\n.lyrics-lines { font-size: 20px; }",
+        // (ten more than the size the lyrics page is set to, so its A+ and A− still work)
+        css: ".lyrics-view p { font-size: calc(var(--lyr-size, 34px) + 10px); }\n.lyrics-lines { font-size: 20px; }",
     },
     Snippet {
         id: "hide-lyrics-card",

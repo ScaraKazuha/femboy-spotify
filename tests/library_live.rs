@@ -50,7 +50,7 @@ async fn library_loads_for_saved_login() {
 
     if let Some(tr) = liked.first() {
         let ly = api.lyrics(&tr.id).await.unwrap();
-        println!("lyrics for '{}': {:?} lines", tr.name, ly.map(|l| l.len()));
+        println!("lyrics for '{}': {:?} lines", tr.name, ly.map(|l| l.lines.len()));
     }
 }
 

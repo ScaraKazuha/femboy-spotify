@@ -42,6 +42,11 @@ pub fn render() {
     if name == "trash" {
         crate::trash::page_drawn();
     }
+    // the lyrics page's lines were drawn anew, without their marks: the line that
+    // is sung is marked at once, not only when the next one starts
+    if name == "lyrics" {
+        resync_lyrics();
+    }
 }
 
 /// A new page opens at the top; the page being left remembers where it was scrolled.
@@ -898,6 +903,9 @@ pub fn set_now(t: TrackItem) {
         if changed {
             s.lyrics = None;
             s.lyrics_for = None;
+            s.lyr = Default::default();
+            // (the delay this song's lyrics were given, if any)
+            s.lyr_delay = f64::from(crate::lyrics::delay_of(&s.lyr_delays, &t.id));
         }
         changed
     });
@@ -919,6 +927,10 @@ pub fn set_now(t: TrackItem) {
     render_now();
     let name = st(|s| s.view.name.clone());
     if changed && (name == "lyrics" || name == "queue") {
+        // (the lyrics of a new song start at the top)
+        if name == "lyrics" {
+            lyrics_to_top();
+        }
         render();
     }
 }
@@ -1063,6 +1075,7 @@ fn on_remote_track(uri: String) {
             if ok {
                 render_now();
                 crate::ext::track_ready(&info);
+                lyrics_song_known(&info);
             }
         }
     });
@@ -2178,46 +2191,165 @@ fn check_sleep_on_track_change(uri: &str) {
 // ---------- lyrics ----------
 
 async fn load_lyrics(t: TrackItem) {
-    let lines = invoke::<Option<Vec<LyricLine>>>("lyrics", json!({ "id": t.id })).await.ok().flatten();
-    let still = st(|s| s.now.as_ref().map(|n| n.id == t.id).unwrap_or(false));
-    if !still {
-        return;
+    let answer = invoke::<Option<LyricsData>>("lyrics", json!({ "id": t.id })).await;
+    // (an answer that failed is not "Spotify has none": nobody else is asked then)
+    let spotify_has_none = matches!(&answer, Ok(found) if found.as_ref().is_none_or(|d| d.lines.is_empty()));
+    let mut data = answer.ok().flatten().filter(|d| !d.lines.is_empty());
+    if spotify_has_none {
+        data = lrclib_lyrics(&t.id).await;
     }
+    show_lyrics(&t.id, data);
+}
+
+/// Asks LRCLIB for the lyrics of the song that plays (`id`), which Spotify has
+/// none for. An extension: nothing is sent anywhere while its switch is off.
+async fn lrclib_lyrics(id: &str) -> Option<LyricsData> {
+    // the song as it is known now: one that was started elsewhere is "..." with
+    // no artist until its facts arrive, and LRCLIB is asked by name
+    let t = st(|s| if crate::ext::is_on(s, "lrclib") { s.now.clone().filter(|n| n.id == id) } else { None })?;
+    if !t.uri.starts_with("spotify:track:") || t.name.is_empty() || t.name == "..." || t.artists.is_empty() {
+        return None;
+    }
+    let ask = json!({ "title": t.name, "artist": t.artists, "album": t.album, "duration_s": (t.duration_ms / 1000.0).round() as u32 });
+    invoke::<Option<LyricsData>>("lyrics_lrclib", ask).await.ok().flatten().filter(|d| !d.lines.is_empty())
+}
+
+/// The lyrics of the song `id` arrived (`None`: it has none). Nothing is done when
+/// another song plays by now.
+fn show_lyrics(id: &str, data: Option<LyricsData>) {
     let on_page = st(|s| {
-        s.lyrics = lines.filter(|l| !l.is_empty());
-        s.lyrics_for = Some(t.id.clone());
-        s.view.name == "lyrics"
+        if s.now.as_ref().is_none_or(|n| n.id != id) {
+            return None;
+        }
+        s.lyr = data.as_ref().map(crate::state::LyricsMeta::of).unwrap_or_default();
+        s.lyrics = data.map(|d| d.lines);
+        s.lyrics_for = Some(id.to_string());
+        Some(s.view.name == "lyrics")
     });
+    let Some(on_page) = on_page else { return };
     render_lyrics_card();
+    // (their colours are of use to "cover colours" when the cover gave none)
+    crate::ext::lyrics_ready();
     if on_page {
+        // (once more: the page may still have been gliding to a line of the song before)
+        lyrics_to_top();
+        render();
+    }
+}
+
+/// The lyrics page starts at its top: for a new song, and for its lyrics when they
+/// arrive. At once, which also ends a glide to a line that is still under way.
+fn lyrics_to_top() {
+    let opts = web_sys::ScrollToOptions::new();
+    opts.set_top(0.0);
+    opts.set_behavior(web_sys::ScrollBehavior::Instant);
+    main_el().scroll_to_with_scroll_to_options(&opts);
+}
+
+/// LRCLIB is asked for the song that plays, when it is known to have no lyrics
+/// (and the extension is on: `lrclib_lyrics` looks). For the moments it could not
+/// be asked before: its switch went on, or the song's name arrived only now.
+pub fn lrclib_retry() {
+    let Some(id) = st(|s| s.now.as_ref().filter(|t| s.lyrics.is_none() && s.lyrics_for.as_deref() == Some(t.id.as_str())).map(|t| t.id.clone())) else {
+        return;
+    };
+    spawn(async move {
+        if let Some(data) = lrclib_lyrics(&id).await {
+            show_lyrics(&id, Some(data));
+        }
+    });
+}
+
+/// The facts of a song that was started elsewhere arrived (it was "..." until now).
+fn lyrics_song_known(t: &TrackItem) {
+    if !t.id.is_empty() {
+        lrclib_retry();
+    }
+    // the lyrics page names the song
+    if st(|s| s.view.name == "lyrics") {
         render();
     }
 }
 
 pub fn render_lyrics_card() {
-    let html = st(|s| {
-        let Some(t) = &s.now else { return String::new() };
+    let (html, plain_text, rtl) = st(|s| {
+        let Some(t) = &s.now else { return (String::new(), false, false) };
         s.last_line = -1;
-        match &s.lyrics {
+        // lines without their time are plain text: none of them is ever "the one sung now"
+        let timed = crate::lyrics::timed(s);
+        let html = match &s.lyrics {
             None => format!(
                 r#"<p class="none">{}</p>"#,
                 if s.lyrics_for.as_deref() == Some(t.id.as_str()) { "no lyrics for this one~" } else { "loading lyrics..." }
             ),
-            Some(lines) => lines.iter().enumerate().map(|(i, l)| format!(r#"<p data-line="{i}">{}</p>"#, esc(&l.words))).collect(),
-        }
+            Some(lines) if timed => lines.iter().enumerate().map(|(i, l)| format!(r#"<p data-line="{i}">{}</p>"#, esc(&l.words))).collect(),
+            Some(lines) => lines.iter().map(|l| format!("<p>{}</p>", esc(&l.words))).collect(),
+        };
+        (html, s.lyrics.is_some() && !timed, s.lyrics.is_some() && s.lyr.rtl)
     });
-    el("lyrics-lines").set_inner_html(&html);
+    let lines = el("lyrics-lines");
+    lines.set_inner_html(&html);
+    toggle(&lines, "unsynced", plain_text);
+    if rtl {
+        let _ = lines.set_attribute("dir", "rtl");
+    } else {
+        let _ = lines.remove_attribute("dir");
+    }
+    tint_lyrics_card();
+}
+
+/// The side card in the colours Spotify gives the song's lyrics, when the lyrics
+/// page's "song colours" is on and the lyrics came with some; else in the
+/// palette's own (nothing is left on the card then).
+pub fn tint_lyrics_card() {
+    let colours = st(|s| {
+        if !s.lyr_cfg.colors || s.lyrics.is_none() {
+            return None;
+        }
+        let bg = s.lyr.bg.clone()?;
+        // (a colour that is missing is read off the background: white on dark, dark on light)
+        let on_bg = || if crate::color::parse(&bg).is_some_and(|c| crate::color::luminance(c) > 0.4) { "#1a1a1a" } else { "#ffffff" }.to_string();
+        Some((s.lyr.text.clone().unwrap_or_else(on_bg), s.lyr.highlight.clone().unwrap_or_else(on_bg), bg))
+    });
+    let card = html_el("lyrics-card");
+    toggle(&card, "tinted", colours.is_some());
+    let style = card.style();
+    match colours {
+        Some((text, highlight, bg)) => {
+            let _ = style.set_property("background", &bg);
+            let _ = style.set_property("--lyr-text", &text);
+            let _ = style.set_property("--lyr-hi", &highlight);
+        }
+        None => {
+            for name in ["background", "--lyr-text", "--lyr-hi"] {
+                let _ = style.remove_property(name);
+            }
+        }
+    }
+}
+
+/// Works out again which line is sung now and marks it, whatever was marked before
+/// (the page was drawn anew, or the song's lyrics were shifted).
+pub fn resync_lyrics() {
+    let pos = st(|s| {
+        s.last_line = -1;
+        s.position()
+    });
+    sync_lyrics(pos);
 }
 
 fn sync_lyrics(pos: f64) {
     let idx = st(|s| {
         let lines = s.lyrics.as_ref()?;
-        if !lines.iter().any(|l| l.start_ms > 0.0) {
+        if !crate::lyrics::timed(s) {
             return None; // not time-synced
         }
+        // (150 ms ahead, so a line is marked as its first word is sung; and by as
+        // much as the user shifted this song's lyrics)
+        let at = pos + 150.0 + s.lyr_delay;
         let mut idx = -1i64;
         for (i, l) in lines.iter().enumerate() {
-            if l.start_ms <= pos + 150.0 {
+            if l.start_ms <= at {
                 idx = i as i64;
             } else {
                 break;
@@ -2237,6 +2369,11 @@ fn sync_lyrics(pos: f64) {
             let i: i64 = attr(&p, "data-line").and_then(|v| v.parse().ok()).unwrap_or(-2);
             toggle(&p, "now", i == idx);
             toggle(&p, "past", i < idx);
+        }
+        // "pretty lyrics" (its class is on the page only while it is on): the
+        // interludes that are over stand filled, and the frames find the new line
+        if is_view && has_class(&root, "pretty") {
+            crate::motion::lyrics_line(&root, idx);
         }
         if let Some(line) = query(&root, &format!("p[data-line=\"{idx}\"]")) {
             // The line sits about a third down what scrolls (the page, or the side card).

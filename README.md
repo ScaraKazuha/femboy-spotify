@@ -102,12 +102,14 @@ no Spotify login needed (`?shot` starts a song, `?theme=dark`, `?update`, `?nopl
 - `ui/src/pages.rs` the pages parts of the app can add (a row in `PAGES` and an arm in `html`) and which buttons the sidebar shows, in which order
 - `ui/src/theme.rs` the looks and the palettes (eight colours each; every colour variable of `style.css` is worked out of them, and Spicetify's color.ini is read and written), `ui/src/color.rs` the colour sums
 - `ui/src/snippets.rs` the snippets (small CSS tweaks behind switches) and custom CSS, `ui/src/css_safe.rs` the sieve every CSS the user writes goes through (nothing that could load from the internet gets past it), `ui/src/backup.rs` backup, restore and reset
+- `ui/src/lyrics.rs` what the lyrics page adds: its settings (size, alignment, the song's colours), a delay per song, its row of tools, and Latin letters under Korean and Japanese lines; the page itself is in `views.rs`, and what moves on it with "pretty lyrics" in `motion.rs`
 - `ui/src/demo.rs` the pretend backend for demo mode
 
-`cargo test` in `ui/` runs the tests of the parts that need no browser (the colour sums, the palettes, color.ini, the CSS sieve, reading a backup, the shortcut table, what the command palette finds).
+`cargo test` in `ui/` runs the tests of the parts that need no browser (the colour sums, the palettes, color.ini, the CSS sieve, reading a backup, the shortcut table, what the command palette finds, romanized lyrics).
 
 The app's side lives in `src/`: `auth.rs` (login), `api.rs` (Spotify's internal services + lyrics),
-`remote.rs` (Spotify Connect), `main.rs` (Tauri commands, the built-in player window).
+`lyrics_extra.rs` (lyrics from LRCLIB, asked only while that extension is on), `remote.rs` (Spotify Connect),
+`main.rs` (Tauri commands, the built-in player window).
 
 ## По-русски
 

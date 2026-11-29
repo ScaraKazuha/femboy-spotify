@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod lyrics_extra;
 pub mod player;
 pub mod remote;
 pub mod webplayer;

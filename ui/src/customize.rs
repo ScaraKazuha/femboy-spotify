@@ -522,6 +522,8 @@ pub fn click(action: &str, arg: &str, el: &Element) {
         ("bin-artist" | "trash" | "trash-restore", _) => crate::trash::click(action, arg),
         // the Bookmarks page
         ("bm-open" | "bm-del", _) => crate::bookmarks::click(action, arg),
+        // the lyrics page's row of tools
+        ("lyr", _) => crate::lyrics::click(arg),
         // the sleep timer's time left, in the player bar
         ("sleep", "menu") => crate::menu::open_sleep_menu(el.clone()),
         // the Layout tab: the sidebar's buttons...

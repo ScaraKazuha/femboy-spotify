@@ -64,6 +64,11 @@ pub const ACTIONS: &[Action] = &[
     Action { id: "loop-b", label: "Loop ends here", defaults: &["]"], run: || crate::ext::loop_here(true) },
     Action { id: "loop-clear", label: "Clear loop", defaults: &["Backslash"], run: crate::ext::loop_clear_said },
     Action { id: "bookmark", label: "Bookmarks", defaults: &["B"], run: crate::bookmarks::open_page },
+    // the lyrics page (no keys of their own until the Shortcuts tab gives them some)
+    Action { id: "lyrics-bigger", label: "Lyrics: bigger letters", defaults: &[], run: || crate::lyrics::resize(true) },
+    Action { id: "lyrics-smaller", label: "Lyrics: smaller letters", defaults: &[], run: || crate::lyrics::resize(false) },
+    Action { id: "lyrics-earlier", label: "Lyrics: half a second earlier", defaults: &[], run: || crate::lyrics::shift(true) },
+    Action { id: "lyrics-later", label: "Lyrics: half a second later", defaults: &[], run: || crate::lyrics::shift(false) },
 ];
 
 /// The actions a key that is held down goes on doing. Every other one runs once

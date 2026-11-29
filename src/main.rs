@@ -8,8 +8,9 @@
 use std::sync::Arc;
 
 use femboy_spotify::{
-    api::{AlbumPage, Api, ArtistPage, Card, LyricLine, Me, Playlist, SearchResults, Track, encode_query},
+    api::{AlbumPage, Api, ArtistPage, Card, LyricsData, Me, Playlist, SearchResults, Track, encode_query},
     auth::{self, Login},
+    lyrics_extra,
     remote::{Remote, RemoteState},
     webplayer::{CALM_SCRIPT as PLAYER_CALM, HOME as PLAYER_HOME, LOGIN as PLAYER_LOGIN},
 };
@@ -358,8 +359,17 @@ async fn add_to_queue(state: State<'_, AppState>, uri: String) -> CmdResult<()> 
 }
 
 #[tauri::command]
-async fn lyrics(state: State<'_, AppState>, id: String) -> CmdResult<Option<Vec<LyricLine>>> {
+async fn lyrics(state: State<'_, AppState>, id: String) -> CmdResult<Option<LyricsData>> {
     state.core().await?.api.lyrics(&id).await.map_err(err)
+}
+
+/// Lyrics from lrclib.net for a song Spotify has none for. The page calls this only
+/// while the "Find missing lyrics on LRCLIB" extension is on: the title, artist,
+/// album and length (in seconds) are sent to that site.
+// (the page names the arguments as they are written here)
+#[tauri::command(rename_all = "snake_case")]
+async fn lyrics_lrclib(title: String, artist: String, album: String, duration_s: u32) -> CmdResult<Option<LyricsData>> {
+    lyrics_extra::lrclib(&title, &artist, &album, duration_s).await.map_err(err)
 }
 
 // ---------- remote playback (Spotify Connect) ----------
@@ -1252,6 +1262,7 @@ fn main() {
             autostart_set,
             tracks_info,
             lyrics,
+            lyrics_lrclib,
             remote_state,
             refresh_devices,
             play,

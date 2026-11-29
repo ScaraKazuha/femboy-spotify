@@ -995,22 +995,73 @@ fn artist_html(s: &State, v: &View) -> String {
     )
 }
 
+/// The three marks of an interlude ("pretty lyrics"): they fill up one after the
+/// other while a long pause lasts (motion.rs). `after`: the line it follows (-1:
+/// it stands before the first line). Drawn marks when all three frames are dropped
+/// in (art/icons/interlude-1.png to -3.png), else hearts; dots in the Spotify look.
+fn interlude_html(after: i64) -> String {
+    let plain = crate::icons::plain();
+    let mark = if !plain && crate::icons::frames("interlude", 3) == 3 {
+        r#"<img class="lyr-mark" src="art/icons/interlude-1.png" alt="" draggable="false">"#
+    } else if plain {
+        r#"<span class="lyr-mark">•</span>"#
+    } else {
+        r#"<span class="lyr-mark">♥</span>"#
+    };
+    format!(r#"<p class="interlude" data-gap="{after}" aria-hidden="true">{}</p>"#, mark.repeat(3))
+}
+
 fn lyrics_view_html(s: &State) -> String {
     let Some(t) = &s.now else { return empty_html("play something first~") };
-    match &s.lyrics {
-        None => format!(
-            r#"<div class="empty"><div class="big">♪</div>{}</div>"#,
-            if s.lyrics_for.as_deref() == Some(t.id.as_str()) { "no lyrics for this song (｡•́︿•̀｡)" } else { "loading lyrics..." }
-        ),
-        Some(lines) => format!(
-            r#"<div class="lyrics-view" id="lyrics-view">{}</div>"#,
-            lines
-                .iter()
-                .enumerate()
-                .map(|(i, l)| format!(r#"<p data-line="{i}" data-ms="{}">{}</p>"#, l.start_ms, esc(&l.words)))
-                .collect::<String>()
-        ),
+    // the song; under it comes the row of tools, while there are lines to use them on
+    let head = format!(
+        r#"<div class="lyr-head"><div class="list-kind">lyrics</div><h1 class="lyr-title">{}</h1><div class="lyr-artist">{}</div></div>"#,
+        esc(&t.name),
+        artist_links(t),
+    );
+    let Some(lines) = &s.lyrics else {
+        let body = if s.lyrics_for.as_deref() != Some(t.id.as_str()) {
+            loading_html("loading lyrics...")
+        } else if crate::icons::has_art("no-lyrics") {
+            r#"<div class="empty"><img class="empty-art" src="art/icons/no-lyrics.png" alt="">no lyrics for this song (｡•́︿•̀｡)</div>"#.to_string()
+        } else {
+            empty_html("no lyrics for this song (｡•́︿•̀｡)")
+        };
+        return format!("{head}{body}");
+    };
+    // lines that have their time are clicked to go there, and marked as the song
+    // goes; the others are plain text
+    let timed = crate::lyrics::timed(s);
+    // (two extensions: nothing of theirs is drawn while they are off)
+    let pretty = crate::ext::is_on(s, "pretty-lyrics");
+    let roman = crate::ext::is_on(s, "romanize");
+    let marks = pretty && timed;
+    let mut body = String::new();
+    if marks && crate::lyrics::gap_after(lines, -1) {
+        body.push_str(&interlude_html(-1));
     }
+    for (i, l) in lines.iter().enumerate() {
+        let latin = if roman { crate::lyrics::romanize(&l.words) } else { None };
+        let sub = latin.map(|text| format!(r#"<span class="lyr-sub">{}</span>"#, esc(&text))).unwrap_or_default();
+        let line = if timed { format!(r#" data-line="{i}""#) } else { String::new() };
+        body.push_str(&format!("<p{line}>{}{sub}</p>", esc(&l.words)));
+        if marks && crate::lyrics::gap_after(lines, i as i64) {
+            body.push_str(&interlude_html(i as i64));
+        }
+    }
+    // "pretty lyrics": the cover, small and blurred, drifts behind the lines (motion.rs)
+    let cover = t.image.as_deref().filter(|u| pretty && !u.is_empty());
+    let bg = cover.map(|u| format!(r#"<div class="lyr-bg" aria-hidden="true"><img src="{}" alt="" draggable="false"></div>"#, esc(u))).unwrap_or_default();
+    // (the tools stay in sight while the lines scroll under them: style.css)
+    let tools = format!(r#"<div class="lyr-tools" id="lyr-tools">{}</div>"#, crate::lyrics::tools_html(s));
+    format!(
+        r#"{bg}{head}{tools}<div class="lyrics-view{}{}{}" id="lyrics-view"{} style="{}">{body}</div>"#,
+        if timed { "" } else { " unsynced" },
+        if s.lyr_cfg.centered() { " center" } else { "" },
+        if pretty { " pretty" } else { "" },
+        if s.lyr.rtl { r#" dir="rtl""# } else { "" },
+        crate::lyrics::view_style(&s.lyr_cfg),
+    )
 }
 
 /// The main panel for the current page. Also fills `view.shown` / queue rows.

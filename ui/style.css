@@ -659,21 +659,100 @@ img { display: block; }
 .tmain img.tflag { width: 16px; height: 16px; border: 0; border-radius: 0; background: none; object-fit: contain; }
 
 .empty { padding: 80px 36px; text-align: center; color: var(--plum-soft); font-size: 20px; }
-.empty .big { font-size: 46px; margin-bottom: 10px; color: var(--pink-2); }
 
-/* lyrics view */
-.lyrics-view { padding: 40px 48px; }
+/* lyrics view: the song and a row of tools, then the lines. The size of the
+   letters is the user's (--lyr-size, written on .lyrics-view by lyrics.rs) */
+.lyr-head { padding: 30px 48px 0; max-width: 900px; }
+.lyr-title { margin: 4px 0 2px; font-size: 40px; line-height: 1.1; font-weight: 700; overflow-wrap: anywhere; }
+.lyr-artist { font-size: 18px; color: var(--plum-2); }
+/* the tools stay at the top while the lines scroll by under them (the page moves
+   with the song: they would be gone after a few lines); the lines fade in below */
+.lyr-tools {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 48px 16px;
+  background: linear-gradient(var(--panel-solid) calc(100% - 12px), transparent);
+}
+.lyr-tools .chip { height: 32px; padding: 0 12px; font-size: 14px; }
+.lyr-tools .chip:disabled { opacity: .45; cursor: default; }
+.lyr-offset { min-width: 52px; text-align: center; font-size: 14px; font-weight: 600; color: var(--plum-2); }
+.lyr-note { margin-left: 6px; font-size: 14px; color: var(--plum-soft); }
+/* (the room below lets the last lines come up to where the sung line stands) */
+.lyrics-view { padding: 36px 48px 40vh; max-width: 900px; }
+.lyrics-view.center { margin: 0 auto; text-align: center; }
 .lyrics-view p {
-  margin: 0 0 14px;
-  font-size: 34px;
+  margin: 0 0 16px;
+  font-size: var(--lyr-size, 34px);
+  line-height: 1.22;
   font-weight: 600;
+  text-wrap: balance;
   color: var(--plum-2);
   opacity: .6;
-  transition: color .2s, opacity .2s;
+  transform-origin: left center;
+  transition: color .2s, opacity .2s, transform .25s var(--ease);
   cursor: pointer;
 }
+.lyrics-view.center p { transform-origin: center; }
+.lyrics-view[dir="rtl"] p { transform-origin: right center; }
+.lyrics-view p:hover { opacity: 1; }
 .lyrics-view p.past { opacity: .8; }
-.lyrics-view p.now { color: var(--plum); opacity: 1; }
+.lyrics-view p.now { color: var(--plum); opacity: 1; transform: scale(1.04); }
+/* lyrics without times are plain text: nothing to click, no line is "now" */
+.lyrics-view.unsynced p { opacity: 1; cursor: default; }
+/* "romanize": the line in Latin letters under its words */
+.lyr-sub { display: block; margin-top: 2px; font-size: .5em; font-weight: 500; line-height: 1.3; color: var(--plum-soft); }
+
+/* "pretty lyrics" (none of this is on the page while the extension is off).
+   The cover behind the lines: a small picture, blurred while it is small and then
+   stretched, so the blur costs one little texture; motion.rs lets it drift. Its
+   holder stays at the top of what scrolls and takes no room of its own. */
+.lyr-bg { position: sticky; top: 0; z-index: 0; height: 100vh; margin-bottom: -100vh; overflow: hidden; pointer-events: none; }
+.lyr-bg img {
+  position: absolute;
+  left: calc(50% - 80px);
+  top: calc(50% - 190px);
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+  object-fit: cover;
+  filter: blur(18px) saturate(1.5);
+  opacity: .55;
+  transform: scale(8);
+  will-change: transform;
+}
+/* a veil of the panel's own colour over the picture: whatever the cover is like
+   (white on the dark look, black on the light one), the lines stay readable */
+.lyr-bg::after { content: ""; position: absolute; inset: 0; background: var(--panel-solid); opacity: .45; }
+.lyr-bg ~ .lyr-head, .lyr-bg ~ .lyrics-view { position: relative; z-index: 1; }
+/* the line that is sung fills up from its start to its end (--p: 0 to 1, motion.rs) */
+.lyrics-view.pretty p { transition: opacity .2s, transform .25s var(--ease); }
+/* (a line is as wide as its words, so the fill ends where they end) */
+.lyrics-view.pretty p[data-line] { width: fit-content; }
+.lyrics-view.pretty.center p[data-line] { margin-left: auto; margin-right: auto; }
+.lyrics-view.pretty p.now {
+  --p: 0;
+  background: linear-gradient(90deg, var(--plum) calc(var(--p) * 100%), var(--plum-soft) 0);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.lyrics-view.pretty[dir="rtl"] p.now { background: linear-gradient(270deg, var(--plum) calc(var(--p) * 100%), var(--plum-soft) 0); -webkit-background-clip: text; background-clip: text; }
+/* an interlude: three marks that fill one after the other (--f: 0 to 1, motion.rs) */
+.lyrics-view p.interlude { display: flex; gap: .4em; opacity: 1; cursor: default; }
+.lyrics-view.center p.interlude { justify-content: center; }
+.lyr-mark { --f: 0; display: block; opacity: calc(.25 + .75 * var(--f)); transform: scale(calc(.8 + .2 * var(--f))); color: var(--pink-2); }
+img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
+.interlude.past .lyr-mark { --f: 1; }
+.lyrics-view p.interlude.past { opacity: .5; }
+/* nothing moves for someone who asked for less motion: the line is simply marked */
+@media (prefers-reduced-motion: reduce) {
+  .lyrics-view.pretty p.now { --p: 1; }
+}
 
 /* ───────── right panel ───────── */
 
@@ -726,6 +805,14 @@ img { display: block; }
 .lyrics-lines p { margin: 0 0 8px; opacity: .72; font-weight: 600; transition: opacity .2s; }
 .lyrics-lines p.now { opacity: 1; }
 .lyrics-lines .none { opacity: .7; }
+.lyrics-lines.unsynced p { opacity: 1; }
+/* "song colours" (the lyrics page's chip): the card in the colours Spotify gives
+   the song's lyrics. Its background is written on the card itself (app.rs) */
+.lyrics-card.tinted { color: var(--lyr-text, #fff); }
+.lyrics-card.tinted .lyrics-head { color: var(--lyr-hi, #fff); }
+.lyrics-card.tinted .lyrics-lines p { opacity: .8; }
+.lyrics-card.tinted .lyrics-lines p.now { color: var(--lyr-hi, #fff); opacity: 1; }
+.lyrics-card.tinted .lyrics-lines.unsynced p { opacity: 1; }
 
 /* ───────── player bar ───────── */
 

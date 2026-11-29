@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use anyhow::{Context, Result, anyhow};
 use futures_util::{StreamExt, stream};
 use librespot::core::{SpotifyId, SpotifyUri, session::Session};
+use librespot::metadata::lyrics::SyncType;
 use librespot::metadata::{Album as LsAlbum, Artist as LsArtist, Lyrics, Metadata, Track as LsTrack};
 use librespot::protocol::{
     extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery},
@@ -131,10 +132,34 @@ pub struct Me {
     pub avatar: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LyricLine {
     pub start_ms: u64,
     pub words: String,
+}
+
+/// The lyrics of a song and what is known about them.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct LyricsData {
+    pub lines: Vec<LyricLine>,
+    /// every line has its time in the song (else `start_ms` is 0 for all of them)
+    pub synced: bool,
+    /// who the words come from ("Musixmatch", "LRCLIB"...)
+    pub provider: String,
+    /// written right to left (Arabic, Hebrew...)
+    pub rtl: bool,
+    /// the colours Spotify shows these lyrics in, as "#rrggbb": the card, the
+    /// lines, and the line that is sung
+    pub bg: Option<String>,
+    pub text: Option<String>,
+    pub highlight: Option<String>,
+}
+
+/// One of the lyrics' colours as "#rrggbb". Spotify sends them as signed numbers
+/// (alpha, red, green, blue; the alpha being 255 makes most of them negative). The
+/// alpha is dropped.
+pub fn argb_hex(c: i32) -> String {
+    format!("#{:06x}", (c as u32) & 0xFF_FFFF)
 }
 
 #[derive(Clone)]
@@ -856,21 +881,31 @@ impl Api {
             .context("Liked Songs")
     }
 
-    /// Time-synced (when available) lyrics of a track. `None` if Spotify has none.
-    pub async fn lyrics(&self, track_id: &str) -> Result<Option<Vec<LyricLine>>> {
+    /// The lyrics of a track (time-synced when Spotify has them so), with their
+    /// provider and colours. `None` if Spotify has none.
+    pub async fn lyrics(&self, track_id: &str) -> Result<Option<LyricsData>> {
         let id = SpotifyId::from_base62(track_id).map_err(|e| anyhow!("bad track id: {e}"))?;
         match Lyrics::get(&self.session, &id).await {
-            Ok(l) => Ok(Some(
-                l.lyrics
-                    .lines
-                    .into_iter()
-                    .map(|line| LyricLine {
-                        start_ms: line.start_time_ms.parse().unwrap_or(0),
-                        words: line.words,
-                    })
-                    .filter(|l| !l.words.trim().is_empty() && l.words.trim() != "♪")
-                    .collect(),
-            )),
+            Ok(l) => {
+                let (colors, l) = (l.colors, l.lyrics);
+                Ok(Some(LyricsData {
+                    synced: l.sync_type == SyncType::LineSynced,
+                    provider: l.provider_display_name,
+                    rtl: l.is_rtl_language,
+                    bg: Some(argb_hex(colors.background)),
+                    text: Some(argb_hex(colors.text)),
+                    highlight: Some(argb_hex(colors.highlight_text)),
+                    lines: l
+                        .lines
+                        .into_iter()
+                        .map(|line| LyricLine {
+                            start_ms: line.start_time_ms.parse().unwrap_or(0),
+                            words: line.words,
+                        })
+                        .filter(|l| !l.words.trim().is_empty() && l.words.trim() != "♪")
+                        .collect(),
+                }))
+            }
             Err(_) => Ok(None), // most often: no lyrics for this track
         }
     }
@@ -1036,6 +1071,17 @@ fn protobuf_headers() -> reqwest::header::HeaderMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lyrics_colours_become_six_digit_hex() {
+        // (as Spotify sends them: an alpha of 255 makes the number negative)
+        assert_eq!(argb_hex(-16777216), "#000000");
+        assert_eq!(argb_hex(-1), "#ffffff");
+        assert_eq!(argb_hex(-9079435), "#757575");
+        assert_eq!(argb_hex(0x0012_3456), "#123456");
+        assert_eq!(argb_hex(255), "#0000ff");
+        assert_eq!(argb_hex(i32::MIN), "#000000");
+    }
 
     #[test]
     fn search_query_encoding() {
