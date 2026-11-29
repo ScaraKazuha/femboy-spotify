@@ -171,6 +171,16 @@ fn checked(name: &str, raw: &str, online: &mut bool) -> Option<String> {
             to_string(&list).ok()
         }
         "ext" => to_string(&tidy_ext(from_str(raw).ok()?, ext_network, online)).ok(),
+        // the Shortcuts tab: only actions this app has, only keys it would have written
+        "keys" => {
+            let own: crate::keys::Own = from_str(raw).ok()?;
+            let own: crate::keys::Own = own
+                .into_iter()
+                .filter(|(id, _)| crate::keys::find(id).is_some())
+                .map(|(id, keys)| (id, keys.into_iter().filter(|k| crate::keys::is_combo(k)).take(4).collect()))
+                .collect();
+            to_string(&own).ok()
+        }
         "snippets" => {
             let ids: Vec<String> = from_str(raw).ok()?;
             let ids: Vec<String> = ids.into_iter().filter(|id| snippets::SNIPPETS.iter().any(|s| s.id == id)).collect();
@@ -289,7 +299,7 @@ pub fn restore(text: String) {
         if let Err(e) = read(&text) {
             return toast(e);
         }
-        let what = "your look, palettes, extensions, snippets, layout and custom CSS are replaced by the ones in the backup";
+        let what = "your look, palettes, extensions, snippets, shortcuts, layout and custom CSS are replaced by the ones in the backup";
         if app::ask_name("restore this backup?", "", "restore", true, what).await.is_none() {
             return;
         }
@@ -306,9 +316,9 @@ pub fn restore(text: String) {
 fn reset(all: bool) {
     spawn(async move {
         let what = if all {
-            "the look, palettes, banner, extensions, snippets, layout and custom CSS go back to stock, and your bin, bookmarks, play history and ratings are deleted. Your login, your volume and everything in your Spotify account stay."
+            "the look, palettes, banner, extensions, snippets, shortcuts, layout and custom CSS go back to stock, and your bin, bookmarks, play history and ratings are deleted. Your login, your volume and everything in your Spotify account stay."
         } else {
-            "the look, palettes, banner, extensions, snippets, layout and custom CSS go back to stock. Your login, your volume, everything in your Spotify account and your bin, bookmarks, play history and ratings stay."
+            "the look, palettes, banner, extensions, snippets, shortcuts, layout and custom CSS go back to stock. Your login, your volume, everything in your Spotify account and your bin, bookmarks, play history and ratings stay."
         };
         if app::ask_name("reset everything?", "", "reset", true, what).await.is_none() {
             return;
@@ -381,7 +391,7 @@ pub fn file_picked(el: &Element) {
 pub fn tab_html(s: &State) -> String {
     format!(
         r#"{backup}<div class="cz-form">
-      <p class="cz-hint">your look, palettes, banner title, extensions, snippets, layout and custom CSS as one text. Your login is never in it.</p>
+      <p class="cz-hint">your look, palettes, banner title, extensions, snippets, shortcuts, layout and custom CSS as one text. Your login is never in it.</p>
       <label class="cz-check"><input type="checkbox" id="cz-backup-banner">include my banner picture (it makes the backup large)</label>
       <div class="custom-actions">
         <button class="chip icon-chip" data-cz="backup:copy">{export}copy backup</button>
@@ -533,6 +543,19 @@ mod tests {
         let mut online = false;
         assert!(checked("sideThumbs", "4000", &mut online).is_none());
         assert!(checked("sideThumbs", "-1", &mut online).is_none());
+    }
+
+    #[test]
+    fn the_shortcuts_come_back_tidied() {
+        let mut online = false;
+        // an action this app does not have and a text that is no key are left out;
+        // an action without a key stays one
+        let raw = r#"{"next":["X","<b onclick=x>","Shift+/"],"no-such-action":["Y"],"like":[]}"#;
+        let own: crate::keys::Own = serde_json::from_str(&checked("keys", raw, &mut online).unwrap()).unwrap();
+        assert_eq!(own.get("next"), Some(&vec!["X".to_string(), "Shift+/".to_string()]));
+        assert_eq!(own.get("like"), Some(&vec![]));
+        assert_eq!(own.len(), 2);
+        assert!(checked("keys", "[\"N\"]", &mut online).is_none());
     }
 
     #[test]

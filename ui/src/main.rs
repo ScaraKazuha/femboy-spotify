@@ -11,10 +11,13 @@ mod customize;
 mod demo;
 mod events;
 mod ext;
+mod hints;
 mod icons;
+mod keys;
 mod menu;
 mod motion;
 mod pages;
+mod palette;
 mod prefs;
 mod snippets;
 mod spot_icons;
@@ -43,6 +46,7 @@ fn main() {
     icons::preload();
     theme::apply(false);
     menu::setup();
+    palette::setup();
     events::setup();
 
     let resize = Closure::<dyn FnMut()>::new(app::fit_hero_title);

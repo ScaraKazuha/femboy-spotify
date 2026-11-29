@@ -1,7 +1,7 @@
 //! The Customize page ("Marketplace ♡" in the pink looks): looks and the banner,
 //! the extensions' switches, the snippets and custom CSS (their tab is drawn by
-//! snippets.rs), backup and reset (backup.rs), and tabs that later parts of the app
-//! fill in.
+//! snippets.rs), the keyboard shortcuts (keys.rs), the layout, backup and reset
+//! (backup.rs).
 //!
 //! Its controls carry `data-cz="action:arg"`. One click listener on the whole
 //! document (events.rs) hands them to `click` here, so such a control works wherever
@@ -346,7 +346,7 @@ fn show_step(el: &Element, value: usize) {
 /// The page was drawn again after one of its buttons was used: the keyboard goes
 /// back on the button, so Enter can move the same row once more. (Looked up by
 /// comparing, not by a selector: a shelf's title can hold any character.)
-fn focus_cz(cz: &str) {
+pub fn focus_cz(cz: &str) {
     let again = query_all(&main_el(), "[data-cz]").into_iter().find(|b| attr(b, "data-cz").as_deref() == Some(cz));
     if let Some(b) = again {
         let _ = b.unchecked_ref::<web_sys::HtmlElement>().focus();
@@ -455,6 +455,7 @@ pub fn html(s: &State, v: &View) -> String {
         "themes" => themes_html(s),
         "extensions" => extensions_html(s),
         "snippets" => snippets::tab_html(s),
+        "shortcuts" => crate::keys::tab_html(),
         "layout" => layout_html(s),
         "backup" => backup::tab_html(s),
         _ => empty_html("coming soon~"),
@@ -513,6 +514,8 @@ pub fn click(action: &str, arg: &str, el: &Element) {
         }
         ("snip" | "usnip" | "usnip-on" | "usnip-edit" | "usnip-del" | "usercss", _) => snippets::click(action, arg),
         ("backup", _) => backup::click(arg),
+        // the Shortcuts tab: a row waits for its new key, reset, the cheat sheet
+        ("key" | "keys", _) => crate::keys::click(action, arg, el),
         // a page's card on the Library page
         ("page", id) => crate::pages::open(id),
         // the Layout tab: the sidebar's buttons...

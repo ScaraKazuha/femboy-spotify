@@ -50,6 +50,8 @@ pub fn go(view: View, push: bool) {
             s.forward.clear();
         }
         s.view = view;
+        // a jump that waited for another page is called off by going somewhere else
+        s.pending_jump = None;
     });
     main_el().set_scroll_top(0);
     render();
@@ -76,6 +78,7 @@ pub fn go_back() {
         let cur = std::mem::replace(&mut s.view, prev);
         s.park(cur, top, true);
         s.unpark();
+        s.pending_jump = None;
         Some(s.view.scroll)
     });
     if let Some(scroll) = scroll {
@@ -90,6 +93,7 @@ pub fn go_forward() {
         let cur = std::mem::replace(&mut s.view, next);
         s.park(cur, top, false);
         s.unpark();
+        s.pending_jump = None;
         Some(s.view.scroll)
     });
     if let Some(scroll) = scroll {
@@ -97,16 +101,20 @@ pub fn go_forward() {
     }
 }
 
-/// Re-draws the page if `seq` is the one on screen.
+/// Re-draws the page if `seq` is the one on screen. A list that was opened to jump
+/// to the playing song has its songs now: the jump is made.
 fn render_if(seq: u64) {
     if st(|s| s.view.seq == seq) {
         render();
     }
+    jump_if_waiting(seq);
 }
 
 pub fn fail(e: &str) {
     toast(format!("oopsie: {e}"));
     let redraw = st(|s| {
+        // (a list that did not load is not jumped into)
+        s.pending_jump = None;
         if s.view.loading {
             s.view.loading = false;
             if s.view.tracks.is_none() {
@@ -791,6 +799,13 @@ pub fn seek_to(ms: f64) {
 pub fn draw_volume(v: f64) {
     set_style(&el("vol-fill"), "width", &format!("{v}%"));
     set_style(&el("vol-knob"), "left", &format!("{v}%"));
+    // the volume as a number, next to the bar (an extension: not there when it is off)
+    let number = el("vol-pct");
+    let shown = crate::ext::on("wheel-volume");
+    toggle(&number, "hidden", !shown);
+    if shown {
+        set_text(&number, &format!("{v:.0}%"));
+    }
 }
 
 // Our own player is turned up/down right on its page (instant); other devices get a
@@ -1029,6 +1044,8 @@ pub fn apply_remote(r: RemoteState) {
         let queue_changed = key != s.queue_key;
         s.queue_key = key;
         s.dj_on = r.active_device.is_some() && r.context_uri == DJ_URI;
+        // (the list the music plays from, also when it was started on another device)
+        s.remote_ctx = r.context_uri.clone();
         s.active_device = r.active_device.clone();
         let active = s.devices.iter().find(|d| Some(&d.id) == r.active_device.as_ref());
         s.active_device_name = active.map(device_name).or_else(|| r.active_device_name.clone());
@@ -1370,8 +1387,20 @@ pub fn refresh_rows() {
 
 /// draws the rows of the list on screen again (same songs, same order)
 fn draw_rows() {
+    if draw_rows_as_set() {
+        fix_list_window();
+    }
+}
+
+/// The same, with a long list's drawn part left as `view.win` says (`draw_rows`
+/// moves it to where the panel is scrolled). False: there were no rows to draw
+/// over, and the whole page was drawn instead.
+fn draw_rows_as_set() -> bool {
     let main = main_el();
-    let Some(boxed) = query(&main, ".tracks") else { return render() };
+    let Some(boxed) = query(&main, ".tracks") else {
+        render();
+        return false;
+    };
     let html = st(|s| {
         let shown = s.view.shown.take().unwrap_or_default();
         let html = views::rows_html(s, &shown);
@@ -1380,7 +1409,7 @@ fn draw_rows() {
     });
     boxed.set_outer_html(&html);
     hydrate(&main);
-    fix_list_window();
+    true
 }
 
 /// Long lists draw only the rows near the screen (a 500-song playlist would otherwise
@@ -1417,6 +1446,100 @@ pub fn fix_list_window() {
         s.view.row_h = h;
     });
     draw_rows();
+}
+
+// ---------- jump to the playing song ----------
+
+/// Liked Songs as a context: the app's own word for it, or Spotify's (the user's collection).
+fn is_liked_context(ctx: &str) -> bool {
+    ctx == "liked" || (ctx.starts_with("spotify:user:") && ctx.ends_with(":collection"))
+}
+
+/// Is `v` the page of the list the context names?
+fn shows_context(v: &View, ctx: &str) -> bool {
+    if is_liked_context(ctx) {
+        return v.kind == "liked";
+    }
+    match ctx.strip_prefix("spotify:playlist:") {
+        Some(id) => v.kind == "playlist" && v.id == id,
+        None => v.kind == "album" && v.uri == ctx,
+    }
+}
+
+/// T, or a click on "Now playing" above the big cover: opens the list the music
+/// plays from, scrolled to the song that plays.
+pub fn jump_to_playing() {
+    let found = st(|s| {
+        let uri = s.now.as_ref()?.uri.clone();
+        // The list the music was started from here is the one while the song that
+        // plays is one of its songs (`index`). Anything else was started on another
+        // device, or Spotify went on by itself: then its own word is all there is.
+        let ctx = s.ctx.clone().filter(|_| s.index >= 0).unwrap_or_else(|| s.remote_ctx.clone());
+        let here = shows_context(&s.view, &ctx);
+        Some((uri, ctx, here, s.dj_on))
+    });
+    let Some((uri, ctx, here, dj)) = found else { return toast("nothing is playing yet~") };
+    if dj || ctx == DJ_URI {
+        return toast("DJ X picks his songs as he goes: there is no list to jump to");
+    }
+    let is_list = is_liked_context(&ctx) || ctx.starts_with("spotify:playlist:") || ctx.starts_with("spotify:album:");
+    if !here && !is_list {
+        // no list is known (search results, a song radio, a sorted list): the song
+        // may still be on the page that is open
+        if st(|s| s.view.shown.as_ref().is_some_and(|l| l.iter().any(|t| t.uri == uri))) {
+            return jump_to_row(&uri);
+        }
+        return toast("this song was not started from a list that can be opened");
+    }
+    // (the page that is already open is not opened a second time: open_album would
+    // not even try)
+    if !here {
+        if is_liked_context(&ctx) { open_liked() } else { open_card(ctx) }
+    }
+    // the jump waits for the page to have its songs: a list that is opened only now
+    // is still loading (render_if makes the jump then)
+    let seq = st(|s| {
+        s.pending_jump = Some((s.view.seq, uri));
+        s.view.seq
+    });
+    jump_if_waiting(seq);
+}
+
+/// Makes the jump that waits for the page `seq`, once that page is on screen with
+/// its songs.
+fn jump_if_waiting(seq: u64) {
+    let uri = st(|s| {
+        let ready = s.view.seq == seq && !s.view.loading && s.view.tracks.is_some();
+        if ready && s.pending_jump.as_ref().is_some_and(|p| p.0 == seq) { s.pending_jump.take().map(|p| p.1) } else { None }
+    });
+    if let Some(uri) = uri {
+        jump_to_row(&uri);
+    }
+}
+
+/// Scrolls the list on screen to the song `uri`, about a third down the panel, and
+/// selects its row.
+fn jump_to_row(uri: &str) {
+    let found = st(|s| {
+        let list = s.view.shown.as_ref()?;
+        let (i, len) = (list.iter().position(|t| t.uri == uri)?, list.len());
+        // a long list draws only the rows near the screen (fix_list_window): the
+        // ones around the song now
+        if len > views::WINDOW_FROM {
+            s.view.win = (i.saturating_sub(30), (i + 30).min(len));
+        }
+        Some((i, len > views::WINDOW_FROM))
+    });
+    let Some((i, long)) = found else { return toast("this song is not in the list") };
+    let main = main_el();
+    if long && !draw_rows_as_set() {
+        return;
+    }
+    let Some(row) = query(&main, &format!(".tracks .trow[data-index=\"{i}\"]")) else { return };
+    // where the row is in what scrolls, measured on screen like fix_list_window does
+    let top = row.get_bounding_client_rect().top() - main.get_bounding_client_rect().top() + f64::from(main.scroll_top());
+    main.set_scroll_top((top - f64::from(main.client_height()) / 3.0).max(0.0).round() as i32);
+    select_row(i);
 }
 
 // ---------- artist, album, radio, cards ----------
@@ -1749,11 +1872,17 @@ pub async fn ask_name(title: &str, value: &str, ok: &str, confirm_only: bool, te
                 // not also a press of the button that has the focus; and a key still
                 // held from the click that opened the dialog answers nothing
                 e.prevent_default();
+                // (the dialog's answer is not also a key for the app's own key
+                // handler, which would find the dialog gone and look the key up)
+                e.stop_propagation();
                 if !e.repeat() {
                     html_el("ask-ok").click();
                 }
             }
-            "Escape" => done(None),
+            "Escape" => {
+                e.stop_propagation();
+                done(None);
+            }
             // Space presses the button that has the focus: kept away from the app's own
             // key handler, which would start or stop the music instead
             "Space" => e.stop_propagation(),

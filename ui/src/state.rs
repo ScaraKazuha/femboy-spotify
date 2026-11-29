@@ -212,6 +212,9 @@ pub struct State {
     pub context: String,
     /// Spotify context sent with play
     pub ctx: Option<String>,
+    /// the context Spotify itself says the music plays from ("" when it says none):
+    /// the only one known for music that was started on another device
+    pub remote_ctx: String,
     pub playing: bool,
     pub buffering: bool,
     pub pos: f64,
@@ -271,6 +274,12 @@ pub struct State {
     /// the playlists were asked for and the answer (or an error) came: until then an
     /// empty library is "loading", after it "no playlists yet"
     pub library_loaded: bool,
+    /// which action a key runs (combo -> action id, see keys.rs): worked out at start
+    /// and when a shortcut is changed, so a key press never reads the store
+    pub keymap: HashMap<String, &'static str>,
+    /// "jump to the playing song" opened a list that is still loading: (the page's
+    /// seq, the song's uri). The jump is made when that page has its songs.
+    pub pending_jump: Option<(u64, String)>,
 }
 
 impl State {
@@ -288,6 +297,7 @@ impl State {
             index: -1,
             context: String::new(),
             ctx: None,
+            remote_ctx: String::new(),
             playing: false,
             buffering: false,
             pos: 0.0,
@@ -333,6 +343,8 @@ impl State {
             home_cfg: HomeCfg::load(),
             home_edit: false,
             library_loaded: false,
+            keymap: crate::keys::load(),
+            pending_jump: None,
         }
     }
 

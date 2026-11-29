@@ -9,7 +9,10 @@ use web_sys::{Element, Event, HtmlElement, KeyboardEvent, MouseEvent, PointerEve
 use crate::app::*;
 use crate::bridge::{self, invoke_unit, listen, listen_as};
 use crate::customize;
+use crate::hints;
+use crate::keys;
 use crate::menu::{self, At};
+use crate::palette;
 use crate::state::st;
 use crate::util::*;
 
@@ -96,7 +99,8 @@ fn bind_bars() {
 
 // ---------- the main panel (event delegation) ----------
 
-const CLICKABLE: &str = "[data-artist],[data-album],[data-like],[data-more],[data-play],[data-card],[data-tab],[data-filter],[data-open],[data-shelf],[data-playlist],[data-index],[data-line],#hero-play,#hero-edit,#list-play,#list-shuffle,#list-more,#list-sort,#album-save,#artist-follow,#queue-clear,#create-playlist,.list-find";
+/// What a click in the main panel can land on (the hint keys tag these too).
+pub(crate) const CLICKABLE: &str = "[data-artist],[data-album],[data-like],[data-more],[data-play],[data-card],[data-tab],[data-filter],[data-open],[data-shelf],[data-playlist],[data-index],[data-line],#hero-play,#hero-edit,#list-play,#list-shuffle,#list-more,#list-sort,#album-save,#artist-follow,#queue-clear,#create-playlist,.list-find";
 
 fn main_click(e: Event) {
     let Some(target) = event_element(&e) else { return };
@@ -257,9 +261,16 @@ fn bind_main() {
         st(|s| s.view.filter_text = v);
         refresh_rows();
     });
+    // a row of the Shortcuts tab that waits for its new key gives up when the
+    // keyboard leaves it (a click somewhere else, another window)
+    on(&main, "focusout", |e| {
+        if let Some(t) = event_element(&e) {
+            keys::left_row(&t);
+        }
+    });
     on(&main, "keydown", |e| {
         let Some(t) = event_element(&e) else { return };
-        if t.id() == "list-find" && e.unchecked_ref::<KeyboardEvent>().key() == "Escape" {
+        if t.id() == "list-find" && e.unchecked_ref::<KeyboardEvent>().code() == "Escape" {
             st(|s| s.view.filter_text.clear());
             render();
         }
@@ -383,6 +394,13 @@ fn bind_chrome() {
     });
     click("right-add", |_| save_current());
     click("np-add", |_| save_current());
+    click("right-title", |_| jump_to_playing());
+    // the cheat sheet: a click beside its card closes it
+    click("cheats", |e| {
+        if event_element(&e).is_some_and(|t| t.id() == "cheats") {
+            keys::close_cheats();
+        }
+    });
     // now playing: artist names open the artist, the song name opens its album,
     // right click gives the same song menu as in lists
     for id in ["np-artist", "right-artist"] {
@@ -472,14 +490,11 @@ fn bind_chrome() {
         let t = Timeout::new(450, move || do_search(q));
         SEARCH_TIMER.with(|s| *s.borrow_mut() = Some(t));
     });
+    // (Escape leaves the field: the app's key handler does that for every field)
     on(&el("search"), "keydown", |e| {
-        let k = e.unchecked_ref::<KeyboardEvent>().key();
-        if k == "Enter" {
+        if matches!(e.unchecked_ref::<KeyboardEvent>().code().as_str(), "Enter" | "NumpadEnter") {
             SEARCH_TIMER.with(|s| s.borrow_mut().take());
             do_search(input("search").value());
-        }
-        if k == "Escape" {
-            let _ = html_el("search").blur();
         }
     });
 
@@ -510,51 +525,212 @@ fn bind_customize() {
 
 // ---------- keyboard and mouse side buttons ----------
 
-fn bind_keys() {
-    on(&document(), "keydown", |e| {
-        let k: &KeyboardEvent = e.unchecked_ref();
-        // safe mode on / off: works while typing too, and by the key's place on the
-        // keyboard (.code), so it is the same key on a Russian layout
-        if k.ctrl_key() && k.shift_key() && k.code() == "KeyU" {
+/// Escape while a dialog is open: the same as its "later" / "cancel" button. The
+/// sign-in card has no such button and stays.
+fn escape_overlay(open: &Element) {
+    match open.id().as_str() {
+        "cheats" => keys::close_cheats(),
+        "palette" => palette::close(),
+        "info" | "update" => add_class(open, "hidden"),
+        "nodevice" => hide_player_setup(),
+        "askbox" => html_el("ask-cancel").click(),
+        _ => {}
+    }
+}
+
+/// Is something being typed into this element (a field, a list to choose from, a
+/// text that can be edited in place)?
+fn is_field(t: &Element) -> bool {
+    matches!(t.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT") || t.dyn_ref::<HtmlElement>().is_some_and(|h| h.is_content_editable())
+}
+
+/// Every key press of the app goes through here, in this order. What a key does
+/// is looked up by its place on the keyboard (keys.rs), so it is the same key on
+/// a Russian layout.
+fn on_key(e: Event) {
+    let k: &KeyboardEvent = e.unchecked_ref();
+    let code = k.code();
+    // safe mode on / off: works while typing and in every dialog
+    if k.ctrl_key() && k.shift_key() && code == "KeyU" {
+        e.prevent_default();
+        return customize::toggle_safe_mode();
+    }
+    // (a modifier by itself, or a key no shortcut can use)
+    let Some(combo) = keys::combo_of(k) else { return };
+    // the Shortcuts tab waits for an action's new key: this is it
+    if keys::capturing() {
+        e.prevent_default();
+        return keys::captured(&combo);
+    }
+    // hint keys are on screen: the key is a letter of a tag, or takes them away
+    if hints::active() {
+        e.prevent_default();
+        return hints::key(&code);
+    }
+    let action = st(|s| s.keymap.get(&combo).copied());
+    // a dialog is open: only Escape does something (Space on its focused button
+    // must not also start the music, nor N skip a song behind it). A dialog marked
+    // data-keys="pass" lets the shortcuts through.
+    // (When two are open, the one drawn on top is the one that is later in the page.)
+    if let Some(open) = doc_query_all(r#".overlay:not(.hidden):not([data-keys="pass"])"#).pop() {
+        // (the palette's and the cheat sheet's own keys also close them again; not
+        // while the key that opened them is still held down)
+        let own_key = !k.repeat() && matches!((open.id().as_str(), action), ("palette", Some("palette")) | ("cheats", Some("cheats")));
+        if code == "Escape" || own_key {
             e.prevent_default();
-            return customize::toggle_safe_mode();
+            escape_overlay(&open);
         }
-        // (typing in a field, or in the box a color.ini is pasted into)
-        if event_element(&e).is_some_and(|t| matches!(t.tag_name().as_str(), "INPUT" | "TEXTAREA")) {
-            return;
+        return;
+    }
+    // a menu is open: the keys are its own
+    if menu::is_open() {
+        return menu::key(k);
+    }
+    // typing: no shortcuts, but Escape leaves the field and the palette still opens
+    if let Some(field) = event_element(&e).filter(is_field) {
+        if code == "Escape" {
+            let _ = field.unchecked_ref::<HtmlElement>().blur();
+        } else if action == Some("palette") {
+            e.prevent_default();
+            if !k.repeat() {
+                palette::open();
+            }
         }
-        let key = k.key();
-        let now = st(|s| s.now.as_ref().map(|t| t.duration_ms));
-        if k.code() == "Space" {
-            e.prevent_default();
-            toggle_play();
-        } else if key == "ArrowRight" && now.is_some() && !k.alt_key() {
-            let p = st(|s| s.position());
-            seek_to((p + 10000.0).min(now.unwrap_or(0.0) - 1000.0));
-        } else if key == "ArrowLeft" && now.is_some() && !k.alt_key() {
-            let p = st(|s| s.position());
-            seek_to((p - 10000.0).max(0.0));
-        } else if key == "ArrowUp" {
-            e.prevent_default();
-            let v = st(|s| s.volume);
-            set_volume(v + 5.0, false);
-        } else if key == "ArrowDown" {
-            e.prevent_default();
-            let v = st(|s| s.volume);
-            set_volume(v - 5.0, false);
-        } else if key == "n" {
-            next();
-        } else if key == "p" {
-            prev();
-        } else if key == "/" || (k.ctrl_key() && key == "l") {
-            e.prevent_default();
-            let _ = html_el("search").focus();
-        } else if k.alt_key() && key == "ArrowLeft" {
-            go_back();
-        } else if k.alt_key() && key == "ArrowRight" {
-            go_forward();
+        return;
+    }
+    // every key that does something is the app's alone (Ctrl+A would otherwise
+    // select the page's text, Space scroll the panel)
+    if let Some(a) = action.and_then(keys::find) {
+        e.prevent_default();
+        // a key that is held down goes on seeking, scrolling or turning the volume,
+        // but it does not skip song after song or like and unlike one
+        if !k.repeat() || keys::REPEATS.contains(&a.id) {
+            (a.run)();
+        }
+    }
+}
+
+// ---------- the mouse wheel on the volume and the seek bar (extension "wheel-volume") ----------
+
+/// How long the wheel has to rest before what it chose is sent. One command per
+/// notch would be answered out of order, and the bar would jump back and forth.
+const WHEEL_REST_MS: u32 = 150;
+
+type Listener = Closure<dyn FnMut(Event)>;
+
+thread_local! {
+    /// the listeners (volume, seek, the number's double click), kept while the
+    /// extension is on so they can be taken off again
+    static WHEEL: RefCell<Option<[Listener; 3]>> = const { RefCell::new(None) };
+    /// where the wheel has turned the volume to, and the timer that sends it
+    static WHEEL_VOLUME: RefCell<Option<(f64, Timeout)>> = const { RefCell::new(None) };
+    /// the same for the place in the song (ms)
+    static WHEEL_SEEK: RefCell<Option<(f64, Timeout)>> = const { RefCell::new(None) };
+}
+
+/// Which way the wheel turned: 1 away from the user (up), -1 towards them, 0 not at all.
+fn wheel_turn(e: &Event) -> f64 {
+    // (read by name: no WheelEvent in web-sys for this. With Shift held some
+    // browsers report the turn as a sideways one)
+    let delta = |axis: &str| js_get(e, axis).as_f64().unwrap_or(0.0);
+    let d = if delta("deltaY") != 0.0 { delta("deltaY") } else { delta("deltaX") };
+    if d < 0.0 {
+        1.0
+    } else if d > 0.0 {
+        -1.0
+    } else {
+        0.0
+    }
+}
+
+/// The wheel over the volume: 5 a notch, 1 with Shift. Drawn at once, sent once
+/// the wheel rests.
+fn wheel_volume(e: Event) {
+    let turn = wheel_turn(&e);
+    if turn == 0.0 {
+        return;
+    }
+    e.prevent_default();
+    let step = if e.unchecked_ref::<MouseEvent>().shift_key() { 1.0 } else { 5.0 };
+    // from where the wheel has got to, not from the volume that was sent last
+    let from = WHEEL_VOLUME.with(|w| w.borrow().as_ref().map(|x| x.0)).unwrap_or_else(|| st(|s| if s.muted { 0.0 } else { s.volume }));
+    let target = (from + turn * step).clamp(0.0, 100.0);
+    // (what Spotify says the volume is waits meanwhile, as it does while the bar is dragged)
+    st(|s| s.vol_touched = now_ms());
+    draw_volume(target);
+    let timer = Timeout::new(WHEEL_REST_MS, || {
+        if let Some((v, _)) = WHEEL_VOLUME.with(|w| w.borrow_mut().take()) {
+            set_volume(v, false);
         }
     });
+    WHEEL_VOLUME.with(|w| *w.borrow_mut() = Some((target, timer)));
+}
+
+/// The wheel over the seek bar: 5 seconds a notch, sent once the wheel rests.
+fn wheel_seek(e: Event) {
+    let turn = wheel_turn(&e);
+    let Some(dur) = st(|s| s.now.as_ref().map(|_| s.duration())) else { return };
+    if turn == 0.0 || dur <= 0.0 {
+        return;
+    }
+    e.prevent_default();
+    let from = WHEEL_SEEK.with(|w| w.borrow().as_ref().map(|x| x.0)).unwrap_or_else(|| st(|s| s.position()));
+    let target = (from + turn * 5000.0).min(dur - 1000.0).max(0.0);
+    // shown at once: the bar and the clock go on from there
+    st(|s| s.set_pos(target));
+    tick();
+    let timer = Timeout::new(WHEEL_REST_MS, || {
+        if let Some((ms, _)) = WHEEL_SEEK.with(|w| w.borrow_mut().take()) {
+            seek_to(ms);
+        }
+    });
+    WHEEL_SEEK.with(|w| *w.borrow_mut() = Some((target, timer)));
+}
+
+/// A double click on the volume's number: type an exact one.
+fn type_volume(_: Event) {
+    spawn(async {
+        let now = st(|s| if s.muted { 0.0 } else { s.volume });
+        let Some(text) = ask_name("volume", &format!("{now:.0}"), "set", false, "a number from 0 to 100").await else { return };
+        match text.trim_end_matches('%').trim().parse::<f64>() {
+            Ok(v) if v.is_finite() => set_volume(v.clamp(0.0, 100.0), false),
+            _ => toast("that is not a number from 0 to 100~"),
+        }
+    });
+}
+
+/// Puts the wheel's listeners on the volume and seek bars, or takes them off
+/// again (the extension "wheel-volume" was switched; also called at start).
+pub fn set_wheel(on: bool) {
+    let volume = ["vol-bar", "vol-pct", "btn-mute"];
+    WHEEL.with(|w| {
+        let mut w = w.borrow_mut();
+        if on && w.is_none() {
+            let c = [Listener::new(wheel_volume), Listener::new(wheel_seek), Listener::new(type_volume)];
+            for id in volume {
+                let _ = el(id).add_event_listener_with_callback("wheel", c[0].as_ref().unchecked_ref());
+            }
+            let _ = el("seek-bar").add_event_listener_with_callback("wheel", c[1].as_ref().unchecked_ref());
+            let _ = el("vol-pct").add_event_listener_with_callback("dblclick", c[2].as_ref().unchecked_ref());
+            *w = Some(c);
+        } else if !on {
+            let Some(c) = w.take() else { return };
+            for id in volume {
+                let _ = el(id).remove_event_listener_with_callback("wheel", c[0].as_ref().unchecked_ref());
+            }
+            let _ = el("seek-bar").remove_event_listener_with_callback("wheel", c[1].as_ref().unchecked_ref());
+            let _ = el("vol-pct").remove_event_listener_with_callback("dblclick", c[2].as_ref().unchecked_ref());
+        }
+    });
+    if !on {
+        // (a turn that was not sent yet is let go with the listeners)
+        WHEEL_VOLUME.with(|w| w.borrow_mut().take());
+        WHEEL_SEEK.with(|w| w.borrow_mut().take());
+    }
+}
+
+fn bind_keys() {
+    on(&document(), "keydown", on_key);
     on(&document(), "mouseup", |e| match e.unchecked_ref::<MouseEvent>().button() {
         3 => go_back(),
         4 => go_forward(),
@@ -584,4 +760,6 @@ pub fn setup() {
     bind_customize();
     bind_keys();
     bind_app_events();
+    // an extension that is on from the start
+    set_wheel(crate::ext::on("wheel-volume"));
 }

@@ -29,6 +29,8 @@ pub const KEYS: &[&str] = &[
     "home",
     "npPanel",
     "npRemember",
+    // the Shortcuts tab: the keys the user changed
+    "keys",
 ];
 
 /// Reads a value from the app's store (names: see KV_NAMES in src/main.rs). Nothing

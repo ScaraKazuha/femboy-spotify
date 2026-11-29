@@ -1,11 +1,13 @@
 //! The pink pop-up menus: a song's "•••" / right click, a list's "•••", sorting,
-//! the theme and app menus.
+//! the theme and app menus. They work with the mouse and with the keyboard (the
+//! arrows, Enter and Escape: `key`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use gloo_timers::callback::Timeout;
 use wasm_bindgen::{JsCast, closure::Closure};
-use web_sys::{Element, HtmlElement};
+use web_sys::{Element, HtmlElement, KeyboardEvent};
 
 use crate::app;
 use crate::bridge;
@@ -66,7 +68,17 @@ thread_local! {
     static ITEMS: RefCell<Vec<Item>> = const { RefCell::new(Vec::new()) };
     static SUB_ITEMS: RefCell<Vec<Item>> = const { RefCell::new(Vec::new()) };
     static OWNER: RefCell<Option<Element>> = const { RefCell::new(None) };
+    /// the entry of the main menu whose sub-menu is open
+    static SUB_PARENT: RefCell<Option<Element>> = const { RefCell::new(None) };
+    /// waits a moment before the pointer on another entry switches the sub-menu
+    static SUB_TIMER: RefCell<Option<Timeout>> = const { RefCell::new(None) };
+    /// what had the keyboard before the menu opened: it gets it back
+    static BEFORE: RefCell<Option<HtmlElement>> = const { RefCell::new(None) };
 }
+
+/// How long the pointer may rest on another entry before the open sub-menu gives
+/// way: long enough to cross the entries in between on a slanted way into it.
+const SUB_DELAY_MS: u32 = 180;
 
 fn menu_el() -> Element {
     MENU.with(|m| m.borrow().as_ref().map(|x| x.0.clone())).expect("menu not set up")
@@ -76,16 +88,40 @@ fn sub_el() -> Element {
     MENU.with(|m| m.borrow().as_ref().map(|x| x.1.clone())).expect("menu not set up")
 }
 
+/// Is a menu on screen? Then the keys belong to it (`key`).
+pub fn is_open() -> bool {
+    MENU.with(|m| m.borrow().as_ref().is_some_and(|x| !has_class(&x.0, "hidden")))
+}
+
+fn close_sub() {
+    SUB_TIMER.with(|t| t.borrow_mut().take());
+    add_class(&sub_el(), "hidden");
+    if let Some(parent) = SUB_PARENT.with(|p| p.borrow_mut().take()) {
+        remove_class(&parent, "sub-open");
+    }
+}
+
 pub fn close() {
-    let Some((m, s)) = MENU.with(|m| m.borrow().clone()) else { return };
-    add_class(&m, "hidden");
-    add_class(&s, "hidden");
+    if !is_open() {
+        return;
+    }
+    // (asked before the menu is hidden: a hidden entry no longer has the keyboard)
+    let inside = document().active_element().is_some_and(|a| closest(&a, ".menu").is_some());
+    close_sub();
+    add_class(&menu_el(), "hidden");
     if let Some(o) = OWNER.with(|o| o.borrow_mut().take()) {
         remove_class(&o, "menu-open");
+    }
+    // the keyboard goes back to where it was, unless it has moved on by itself
+    let before = BEFORE.with(|b| b.borrow_mut().take());
+    if let Some(before) = before.filter(|b| inside && b.is_connected()) {
+        let _ = before.focus();
     }
 }
 
 fn menu_html(items: &[Item]) -> String {
+    // a menu where no entry has a picture does not keep a column free for them
+    let pictures = items.iter().any(|it| matches!(it, Item::Entry(e) if !e.icon.is_empty() || !e.art.is_empty()));
     items
         .iter()
         .enumerate()
@@ -99,16 +135,20 @@ fn menu_html(items: &[Item]) -> String {
                     format!(r#"<img class="ico art" src="art/icons/{}.png" alt="" draggable="false">"#, e.art)
                 } else if !e.icon.is_empty() {
                     icon(&e.icon)
-                } else {
+                } else if pictures {
                     r#"<span class="ico"></span>"#.into()
+                } else {
+                    String::new()
                 };
                 format!(
                     r#"<button class="menu-item {} {}" data-mi="{i}" {}>
-      {pic}<span class="mi-label">{}</span>{}</button>"#,
+      {pic}<span class="mi-label">{}</span>{}{}</button>"#,
                     if e.sub.is_some() { "has-sub" } else { "" },
                     if e.on { "on" } else { "" },
                     if e.disabled { "disabled" } else { "" },
                     esc(&e.label),
+                    // the chosen one of a set (the theme, the sort order) is ticked
+                    if e.on { icon_cls("check", "mi-check") } else { String::new() },
                     if e.sub.is_some() { icon_cls("chevron-right", "mi-arrow") } else { String::new() },
                 )
             }
@@ -116,24 +156,33 @@ fn menu_html(items: &[Item]) -> String {
         .collect()
 }
 
-/// place a menu at a point (or next to an element), kept inside the window
-fn place(m: &Element, x: f64, y: f64, flip_x: Option<f64>) {
+/// Places a menu with a top corner at (x, y), kept inside the window: its left
+/// corner, or its right one when `from_right` (the menu is as wide as its entries
+/// make it, so it is measured first). `flip_x`: where its right edge goes instead
+/// when it does not fit to the right of x.
+fn place(m: &Element, x: f64, y: f64, mut from_right: bool, flip_x: Option<f64>) {
     set_style(m, "left", "0px");
     set_style(m, "top", "0px");
     remove_class(m, "hidden");
     let h: &HtmlElement = m.unchecked_ref();
     let w = f64::from(h.offset_width());
     let hh = f64::from(h.offset_height());
-    let mut left = x;
+    let mut left = if from_right { x - w } else { x };
     if left + w > inner_width() - 8.0 {
         left = match flip_x {
-            Some(f) => f - w,
+            Some(f) => {
+                from_right = true;
+                f - w
+            }
             None => inner_width() - w - 8.0,
         };
     }
     let top = y.min(inner_height() - hh - 8.0).max(8.0);
     set_style(m, "left", &format!("{}px", left.max(8.0)));
     set_style(m, "top", &format!("{top}px"));
+    // it pops out of the corner it hangs on
+    let origin = format!("{} {}", if top < y - 1.0 { "center" } else { "top" }, if from_right { "right" } else { "left" });
+    set_style(m, "transform-origin", &origin);
 }
 
 fn pop_in(m: &Element) {
@@ -148,8 +197,26 @@ pub enum At {
     Under(Element),
 }
 
+/// The entries of a menu that can be chosen, top to bottom.
+fn enabled(m: &Element) -> Vec<Element> {
+    query_all(m, ".menu-item:not(:disabled)")
+}
+
+fn focus(entry: &Element) {
+    let _ = entry.unchecked_ref::<HtmlElement>().focus();
+}
+
+/// The keyboard starts on a menu's first entry.
+fn focus_first(m: &Element) {
+    if let Some(first) = enabled(m).first() {
+        focus(first);
+    }
+}
+
 pub fn show(items: Vec<Item>, at: At, owner: Option<Element>) {
     close();
+    let before = document().active_element().and_then(|a| a.dyn_into::<HtmlElement>().ok());
+    BEFORE.with(|b| *b.borrow_mut() = before);
     let m = menu_el();
     m.set_inner_html(&menu_html(&items));
     hydrate(&m);
@@ -161,21 +228,112 @@ pub fn show(items: Vec<Item>, at: At, owner: Option<Element>) {
     match at {
         At::Under(e) => {
             let r = e.get_bounding_client_rect();
-            place(&m, r.right() - 240.0, r.bottom() + 6.0, None);
+            place(&m, r.right(), r.bottom() + 6.0, true, None);
         }
-        At::Point(x, y) => place(&m, x, y, None),
+        At::Point(x, y) => place(&m, x, y, false, None),
     }
     pop_in(&m);
+    focus_first(&m);
 }
 
 fn open_sub(btn: &Element, items: Vec<Item>) {
+    close_sub();
     let s = sub_el();
     s.set_inner_html(&menu_html(&items));
     hydrate(&s);
     SUB_ITEMS.with(|i| *i.borrow_mut() = items);
+    add_class(btn, "sub-open");
+    SUB_PARENT.with(|p| *p.borrow_mut() = Some(btn.clone()));
     let r = btn.get_bounding_client_rect();
-    place(&s, r.right() + 4.0, r.top() - 6.0, Some(r.left() - 4.0));
+    place(&s, r.right() + 4.0, r.top() - 6.0, false, Some(r.left() - 4.0));
     pop_in(&s);
+}
+
+/// Opens the sub-menu of the main menu's entry `btn`, or closes the open one when
+/// that entry has none.
+fn switch_sub(btn: &Element) {
+    match item_at(&ITEMS, btn) {
+        Some(Item::Entry(Entry { sub: Some(s), disabled: false, .. })) => open_sub(btn, s()),
+        _ => close_sub(),
+    }
+}
+
+/// The pointer is on the main menu's entry `btn`.
+fn hovered(btn: Element) {
+    // the keyboard follows the pointer: the arrows go on from here
+    focus(&btn);
+    let open = SUB_PARENT.with(|p| p.borrow().clone());
+    if open.as_ref() == Some(&btn) {
+        // back on the entry whose sub-menu is open: it stays
+        SUB_TIMER.with(|t| t.borrow_mut().take());
+    } else if open.is_none() {
+        switch_sub(&btn);
+    } else {
+        // a sub-menu is open and the pointer is on another entry. It may only be
+        // crossing it on a slanted way into the sub-menu: that one stays for a
+        // moment (the wait is called off when the pointer gets there)
+        let timer = Timeout::new(SUB_DELAY_MS, move || switch_sub(&btn));
+        SUB_TIMER.with(|t| *t.borrow_mut() = Some(timer));
+    }
+}
+
+/// A key while a menu is open, by its place on the keyboard: the arrows walk the
+/// entries (and open or leave a sub-menu), Enter chooses, Escape closes. No other
+/// key does anything meanwhile (events::bind_keys hands every key here).
+pub fn key(k: &KeyboardEvent) {
+    let (m, s) = (menu_el(), sub_el());
+    let active = document().active_element();
+    let in_sub = active.as_ref().is_some_and(|a| s.contains(Some(a.as_ref())));
+    let list = if in_sub { &s } else { &m };
+    let current = active.filter(|a| list.contains(Some(a.as_ref()))).and_then(|a| closest(&a, "[data-mi]"));
+    let code = k.code();
+    match code.as_str() {
+        "ArrowDown" | "ArrowUp" => {
+            let entries = enabled(list);
+            let n = entries.len();
+            let at = current.and_then(|c| entries.iter().position(|e| *e == c));
+            let next = match (at, code == "ArrowDown") {
+                (Some(i), true) => i + 1,
+                (Some(i), false) => i + n - 1,
+                (None, true) => 0,
+                (None, false) => n.saturating_sub(1),
+            };
+            if n > 0 {
+                focus(&entries[next % n]);
+            }
+            // (walking on in the main menu leaves the sub-menu that was open)
+            if !in_sub {
+                close_sub();
+            }
+        }
+        "ArrowRight" | "Enter" | "NumpadEnter" => {
+            if let Some(c) = current {
+                let it = item_at(if in_sub { &SUB_ITEMS } else { &ITEMS }, &c);
+                let has_sub = matches!(&it, Some(Item::Entry(e)) if e.sub.is_some() && !e.disabled);
+                if has_sub {
+                    run_item(it, &c);
+                    focus_first(&s);
+                } else if code != "ArrowRight" {
+                    // (the right arrow only opens sub-menus: it never runs an entry)
+                    run_item(it, &c);
+                }
+            }
+        }
+        "ArrowLeft" => {
+            // (a sub-menu with nothing to choose in it never had the keyboard)
+            let parent = SUB_PARENT.with(|p| p.borrow().clone());
+            close_sub();
+            if let Some(parent) = parent.filter(|_| in_sub) {
+                focus(&parent);
+            }
+        }
+        "Escape" => close(),
+        // (the keyboard stays in the menu)
+        "Tab" => {}
+        // Space presses the entry that has the keyboard, by itself
+        _ => return,
+    }
+    k.prevent_default();
 }
 
 fn run_item(it: Option<Item>, btn: &Element) {
@@ -220,10 +378,15 @@ pub fn setup() {
         }
     });
     on(&m, "mouseover", |e| {
-        let Some(b) = event_element(&e).and_then(|t| closest(&t, "[data-mi]")) else { return };
-        match item_at(&ITEMS, &b) {
-            Some(Item::Entry(Entry { sub: Some(s), .. })) => open_sub(&b, s()),
-            _ => add_class(&sub_el(), "hidden"),
+        if let Some(b) = event_element(&e).and_then(|t| closest(&t, "[data-mi]")) {
+            hovered(b);
+        }
+    });
+    // the pointer made it into the sub-menu: it stays open
+    on(&s, "mouseover", |e| {
+        SUB_TIMER.with(|t| t.borrow_mut().take());
+        if let Some(b) = event_element(&e).and_then(|t| closest(&t, "[data-mi]")) {
+            focus(&b);
         }
     });
     on(&s, "click", |e| {
@@ -240,11 +403,7 @@ pub fn setup() {
     });
     let _ = doc.add_event_listener_with_callback_and_add_event_listener_options("mousedown", down.as_ref().unchecked_ref(), &opts);
     down.forget();
-    on(&doc, "keydown", |e| {
-        if e.unchecked_ref::<web_sys::KeyboardEvent>().key() == "Escape" {
-            close();
-        }
-    });
+    // (the keys of an open menu come from the app's one key handler: events::bind_keys)
     on(&window(), "blur", |_| close());
     on(&window(), "resize", |_| close());
     on(&main_el(), "scroll", |_| close());
@@ -458,10 +617,13 @@ pub fn open_sort_menu(btn: Element) {
         .iter()
         .map(|(k, label)| {
             let k = k.to_string();
-            item(if cur == k { "check-circle" } else { "" }, *label, move || {
+            // the order in use is ticked, like the theme in its menu
+            let on = cur == k;
+            let entry = item("", *label, move || {
                 st(|s| s.view.sort_key = k.clone());
                 app::render();
-            })
+            });
+            with_on(entry, on)
         })
         .collect();
     show(items, At::Under(btn), None);

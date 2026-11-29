@@ -61,7 +61,7 @@
 
     <!-- ───────── right panel ───────── -->
     <aside class="right panel" id="right">
-      <h3 class="right-title" id="right-title">Now playing</h3>
+      <h3 class="right-title" id="right-title" title="jump to the playing song">Now playing</h3>
       <div class="right-cover" id="right-cover"><img class="cover-placeholder" src="art/icons/no-cover.png" alt=""></div>
       <div class="right-meta">
         <div>
@@ -110,6 +110,8 @@
         <button class="icon-btn" id="btn-devices" data-art title="devices" data-icon="devices"></button>
         <button class="icon-btn" id="btn-mute" data-art title="mute" data-icon="volume"></button>
         <div class="bar volume" id="vol-bar"><div class="bar-fill" id="vol-fill"></div><div class="bar-knob" id="vol-knob"></div></div>
+        <!-- the volume as a number (the extension "wheel-volume"; double click to type one) -->
+        <span class="vol-pct hidden" id="vol-pct"></span>
         <button class="icon-btn" id="btn-mini" data-art title="compact mode" data-icon="mini"></button>
         <button class="icon-btn" id="btn-full" data-art title="fullscreen" data-icon="fullscreen"></button>
       </div>
@@ -179,6 +181,22 @@
         <button class="chip" id="update-later">later</button>
         <button class="pink-btn" id="update-go">update &amp; restart</button>
       </div>
+    </div>
+  </div>
+
+  <!-- keyboard shortcuts cheat sheet (Shift+/): its card is filled in by src/keys.rs -->
+  <div class="overlay hidden" id="cheats">
+    <div class="card cheats-card"></div>
+  </div>
+
+  <!-- command palette (Ctrl+K): src/palette.rs -->
+  <div class="overlay hidden" id="palette">
+    <div class="card palette-card">
+      <label class="palette-field">
+        <span class="search-icon" data-icon="search"></span>
+        <input id="palette-input" type="text" placeholder="a playlist, a page, an action, a theme..." autocomplete="off" spellcheck="false">
+      </label>
+      <div class="palette-list" id="palette-list"></div>
     </div>
   </div>
 

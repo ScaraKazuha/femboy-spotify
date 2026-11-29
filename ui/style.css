@@ -686,7 +686,8 @@ img { display: block; }
   min-width: 0;
   overflow: hidden;
 }
-.right-title { margin: 0; font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* (a click on it jumps to the playing song in its list) */
+.right-title { margin: 0; font-size: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 .right-cover {
   width: 100%;
   aspect-ratio: 1;
@@ -792,6 +793,9 @@ img { display: block; }
 .extras { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
 .extras .icon-btn .ico { width: 25px; height: 25px; }
 .bar.volume { flex: 0 1 96px; min-width: 56px; margin: 0 6px; }
+/* the volume as a number (the extension "wheel-volume"): as wide as "100%", so
+   the buttons after it do not move while it changes */
+.vol-pct { flex: 0 0 auto; min-width: 40px; text-align: right; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--plum-2); cursor: default; }
 
 /* the little headphones buddy (shows / hides the now-playing panel) */
 .buddy {
@@ -1301,8 +1305,8 @@ button:active { transition-duration: .12s; }
   border: 2px solid var(--line-strong);
   box-shadow: 0 18px 44px rgba(var(--shadow-rgb), .25);
 }
+/* (it pops out of the corner it hangs on: src/menu.rs sets transform-origin) */
 .menu.open { animation: menu-in .22s var(--spring) both; transform-origin: top right; }
-.menu.sub.open { transform-origin: top left; }
 @keyframes menu-in {
   from { opacity: 0; transform: scale(.92) translateY(-4px); }
   to { opacity: 1; transform: none; }
@@ -1323,6 +1327,8 @@ button:active { transition-duration: .12s; }
 .menu-item .mi-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .menu-item .mi-arrow { width: 16px; height: 16px; flex: 0 0 16px; }
 .menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--hover-strong); }
+/* the entry whose sub-menu is open stays lit while the pointer is in the sub-menu */
+.menu-item.sub-open { background: var(--hover-strong); }
 .menu-item:hover .ico { color: var(--pink-2); }
 .menu-item:disabled { opacity: .45; cursor: default; }
 .menu-sep { height: 2px; margin: 5px 8px; border-radius: 2px; background: var(--line); }
@@ -1477,9 +1483,9 @@ img.cover-placeholder { width: 100%; height: 100%; }
 
 /* home button lit while on the home page */
 .home-btn.on { background: var(--surface-hi); }
-/* the chosen option in a menu (theme) */
+/* the chosen option in a menu (the theme, the sort order): its name and a tick */
 .menu-item.on { color: var(--pink-text); font-weight: 700; }
-.menu-item.on::after { content: "✓"; margin-left: auto; padding-left: 10px; }
+.menu-item .mi-check { width: 18px; height: 18px; flex: 0 0 18px; color: var(--pink-text); }
 #btn-theme > .ico.art { width: 32px; height: 32px; }
 
 /* ───────── dark theme ─────────
@@ -2024,3 +2030,120 @@ html.lite .ears, html.lite .hero-deco { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .switch, .switch i { transition: none; }
 }
+
+/* ───────── keyboard: keycaps, the Shortcuts tab, the cheat sheet, the command
+   palette, hint keys (src/keys.rs, src/palette.rs, src/hints.rs) ───────── */
+
+/* a key, drawn as a little keycap */
+kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 8px;
+  border: 2px solid var(--line-strong);
+  border-bottom-width: 4px;
+  background: var(--surface-hi);
+  color: var(--plum);
+  font: 600 13px/1 var(--font);
+  white-space: nowrap;
+}
+/* the keys of one action: a combo's keycaps stand close, "or" between two combos */
+.keys { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.combo { display: inline-flex; gap: 3px; }
+.keys-or, .keys-none { color: var(--plum-soft); font-size: 13px; font-weight: 500; }
+.keys-wait { color: var(--pink-text); font-size: 14px; font-weight: 600; }
+/* the Shortcuts tab: one row per action; the one that waits for its key is lit */
+.cz-key { min-height: 50px; padding-top: 6px; padding-bottom: 6px; }
+.cz-key.capture { border-color: var(--pink-2); box-shadow: 0 0 0 4px var(--hover); }
+
+/* the cheat sheet: two columns, filled top to bottom (--rows: half the actions) */
+.cheats-card { width: min(880px, 92vw); padding: 26px 34px; }
+.cheats-card h2 { margin: 0 0 14px; }
+.cheats-card .hint { margin: 14px 0 0; color: var(--plum-soft); font-size: 14px; }
+.cheats {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--rows, 14), auto);
+  gap: 0 36px;
+  max-height: 68vh;
+  overflow-y: auto;
+}
+.cheat { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 36px; border-bottom: 2px solid var(--line); font-weight: 500; }
+.cheat-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* the command palette: a field and what it found, in the upper part of the window */
+#palette { place-items: start center; padding-top: 12vh; }
+.palette-card { width: min(640px, 92vw); padding: 18px; }
+.palette-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 54px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 2px solid var(--line-strong);
+  background: var(--field);
+  cursor: text;
+}
+.palette-field:focus-within { border-color: var(--pink-2); box-shadow: 0 0 0 4px var(--hover); }
+.palette-field input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--plum);
+  font: 500 18px var(--font);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.palette-field input::placeholder { color: var(--plum-2); opacity: .85; }
+.palette-list { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; }
+.pal-row {
+  width: 100%;
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 12px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  font-size: 16px;
+  font-weight: 500;
+}
+.pal-row > .ico { width: 22px; height: 22px; flex: 0 0 22px; color: var(--plum-2); }
+.pal-row > .ico.art { width: 28px; height: 28px; flex: 0 0 28px; margin: 0 -3px; }
+.pal-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pal-kind { flex-shrink: 0; color: var(--plum-soft); font-size: 13px; }
+/* the row Enter runs (the arrows and the pointer move it) */
+.pal-row.pick { background: var(--hover-strong); }
+.pal-none { padding: 12px; color: var(--plum-soft); font-size: 15px; }
+
+/* hint keys: little tags over everything that can be clicked (they stand still:
+   placed once when F is pressed, gone with the next key). Named with their layer:
+   ".hint" alone is the small print of the dialogs */
+.hints { position: fixed; inset: 0; z-index: 950; pointer-events: none; }
+.hints .hint {
+  position: absolute;
+  padding: 1px 5px;
+  border-radius: var(--r-sm);
+  background: var(--pink-2);
+  color: #fff;
+  font: 700 12px/1.35 var(--font);
+  letter-spacing: .5px;
+  box-shadow: 0 1px 4px rgba(var(--shadow-rgb), .35);
+}
+
+[data-look="spotify"] kbd { border: 0; border-radius: 4px; background: #3e3e3e; color: #fff; }
+[data-look="spotify"] .cz-key.capture { box-shadow: inset 0 0 0 2px #1ed760; }
+[data-look="spotify"] .cheat { border-bottom: 1px solid #3e3e3e; }
+[data-look="spotify"] .palette-field { border: 0; border-radius: 500px; }
+[data-look="spotify"] .palette-field:focus-within { box-shadow: inset 0 0 0 2px #fff; }
+[data-look="spotify"] .pal-row.pick, [data-look="spotify"] .menu-item.sub-open { background: #3e3e3e; }
+[data-look="spotify"] .menu-item .mi-check { color: #1ed760; }
+[data-look="spotify"] .hints .hint { background: #000; color: #fff; box-shadow: 0 0 0 1px #535353; }
+[data-look="spotify"] .vol-pct { font-size: 12px; color: #b3b3b3; }

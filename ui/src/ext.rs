@@ -37,6 +37,24 @@ pub const EXTS: &[Ext] = &[
         network: false,
     },
     Ext {
+        id: "wheel-volume",
+        name: "Volume number and mouse wheel",
+        desc: "the volume as a number next to its bar (double click to type one); the wheel turns the volume and winds the song on their bars",
+        icon: "volume",
+        default_on: true,
+        labs: false,
+        network: false,
+    },
+    Ext {
+        id: "hint-keys",
+        name: "Hint keys",
+        desc: "F puts a two-letter tag on every button on screen: type a tag to click it, without the mouse",
+        icon: "shortcuts",
+        default_on: false,
+        labs: true,
+        network: false,
+    },
+    Ext {
         id: "cover-colours",
         name: "Cover colours",
         desc: "the accent colour follows the album cover of the song that plays",
@@ -179,6 +197,15 @@ pub fn toggled(id: &str, on: bool) {
     // often or too late)
     if id == "lite" {
         crate::motion::set_lite(on);
+    }
+    // the wheel's listeners and the number next to the volume bar come and go
+    if id == "wheel-volume" {
+        crate::events::set_wheel(on);
+        app::draw_volume(st(|s| if s.muted { 0.0 } else { s.volume }));
+    }
+    // tags that are on screen go with their switch
+    if id == "hint-keys" && !on {
+        crate::hints::clear();
     }
     // an extension's page comes and goes with it: so does its sidebar button
     if crate::pages::PAGES.iter().any(|p| p.ext == Some(id)) {
