@@ -805,7 +805,13 @@ impl Api {
             ..Default::default()
         };
         self.rootlist_change(op).await?;
-        Ok(uri.trim_start_matches("spotify:playlist:").to_string())
+        let id = uri.trim_start_matches("spotify:playlist:").to_string();
+        // Spotify makes the playlist but does not keep the name sent with it (seen on a
+        // real account: the new playlist, and a copy, had no name at all). It gets its
+        // name the way a rename gives one. (Should that fail, the playlist is still
+        // made: it can be renamed by hand.)
+        let _ = self.playlist_rename(&id, name).await;
+        Ok(id)
     }
 
     pub async fn playlist_rename(&self, playlist_id: &str, name: &str) -> Result<()> {

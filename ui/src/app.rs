@@ -2710,7 +2710,17 @@ fn redraw_tags() {
 /// A playlist was just made: the library learns of it and its page opens.
 async fn open_new_playlist(id: String, name: String) {
     reload_playlists().await;
-    let p = st(|s| s.playlists.iter().find(|p| p.id == id).cloned()).unwrap_or(Playlist { id, name, owner: "you".into(), editable: true, ..Default::default() });
+    // (Spotify can be a moment late with a new playlist's name: the library is told
+    // the name it was just given, so no nameless playlist is shown meanwhile)
+    let p = st(|s| {
+        let found = s.playlists.iter_mut().find(|p| p.id == id)?;
+        if found.name.is_empty() {
+            found.name = name.clone();
+        }
+        Some(found.clone())
+    })
+    .unwrap_or(Playlist { id, name, owner: "you".into(), editable: true, ..Default::default() });
+    render_side_thumbs();
     open_playlist(p);
 }
 
