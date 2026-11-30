@@ -1537,6 +1537,116 @@ fn set_app_id() {
 #[cfg(not(windows))]
 fn set_app_id() {}
 
+// ---------- the Discord status ----------
+
+/// This app as Discord knows it (the application "Femboy Spotify" in the owner's
+/// Discord developer portal). It is public by nature: Discord shows it to everybody
+/// who sees the status; it is no secret and gives no access to anything.
+const DISCORD_APP_ID: &str = "1577059510177104042";
+
+/// The song for the Discord status (the extension "Discord status"): what the
+/// profile shows, and when the song started and ends (ms since 1970).
+#[derive(serde::Deserialize)]
+struct DiscordSong {
+    title: String,
+    artist: String,
+    album: String,
+    image: Option<String>,
+    start: f64,
+    end: f64,
+}
+
+/// The open line to the Discord app on this computer (its local pipe), once there is one.
+static DISCORD: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+
+/// Sends one message over Discord's pipe and reads its answer. A message is a small
+/// header (what kind, how long: two u32, little endian) and JSON.
+fn discord_frame(pipe: &mut std::fs::File, kind: u32, body: &serde_json::Value) -> std::io::Result<serde_json::Value> {
+    use std::io::{Read, Write};
+    let data = body.to_string().into_bytes();
+    let mut out = Vec::with_capacity(8 + data.len());
+    out.extend_from_slice(&kind.to_le_bytes());
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&data);
+    pipe.write_all(&out)?;
+    pipe.flush()?;
+    let mut head = [0u8; 8];
+    pipe.read_exact(&mut head)?;
+    let len = u32::from_le_bytes([head[4], head[5], head[6], head[7]]) as usize;
+    if len > 1 << 20 {
+        return Err(std::io::Error::other("Discord's answer is too long"));
+    }
+    let mut answer = vec![0u8; len];
+    pipe.read_exact(&mut answer)?;
+    Ok(serde_json::from_slice(&answer).unwrap_or(serde_json::Value::Null))
+}
+
+/// Finds the Discord app (it listens on one of ten pipes) and says hello.
+#[cfg(windows)]
+fn discord_connect() -> Option<std::fs::File> {
+    (0..10).find_map(|n| {
+        let mut pipe = std::fs::OpenOptions::new().read(true).write(true).open(format!(r"\\.\pipe\discord-ipc-{n}")).ok()?;
+        discord_frame(&mut pipe, 0, &serde_json::json!({ "v": 1, "client_id": DISCORD_APP_ID })).ok()?;
+        Some(pipe)
+    })
+}
+
+#[cfg(not(windows))]
+fn discord_connect() -> Option<std::fs::File> {
+    None
+}
+
+/// A text as Discord takes it: 2 to 128 characters (a shorter one gets a note sign).
+fn discord_text(text: &str) -> String {
+    let text: String = text.trim().chars().take(128).collect();
+    if text.chars().count() < 2 { format!("♪ {text}") } else { text }
+}
+
+/// Shows the song on the user's Discord profile, or takes the status away (`None`).
+fn discord_set(song: Option<&DiscordSong>) -> Result<(), String> {
+    let activity = song.map(|s| {
+        let mut a = serde_json::json!({
+            // (2: "Listening to Femboy Spotify")
+            "type": 2,
+            "details": discord_text(&s.title),
+            "state": discord_text(&s.artist),
+            "timestamps": { "start": s.start.round() as i64, "end": s.end.round() as i64 },
+            "instance": false,
+        });
+        // the cover, by its address at Spotify (https only, and no longer than Discord takes)
+        if let Some(image) = s.image.as_ref().filter(|u| u.starts_with("https://") && u.len() <= 256) {
+            a["assets"] = serde_json::json!({ "large_image": image, "large_text": discord_text(&s.album) });
+        }
+        a
+    });
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0).to_string();
+    let message = serde_json::json!({ "cmd": "SET_ACTIVITY", "args": { "pid": std::process::id(), "activity": activity }, "nonce": nonce });
+    // (one message at a time: while one waits for Discord's answer, a newer one gives up)
+    let mut line = DISCORD.try_lock().map_err(|_| "Discord is still busy with the last status".to_string())?;
+    for _ in 0..2 {
+        if line.is_none() {
+            *line = discord_connect();
+        }
+        let Some(pipe) = line.as_mut() else { return Err("Discord is not running on this computer".into()) };
+        match discord_frame(pipe, 1, &message) {
+            Ok(answer) if answer["evt"] == "ERROR" => {
+                return Err(format!("Discord did not take the status: {}", answer["data"]["message"].as_str().unwrap_or("no reason given")));
+            }
+            Ok(_) => return Ok(()),
+            // (Discord was closed or started again since: once more, on a new line)
+            Err(_) => *line = None,
+        }
+    }
+    Err("Discord did not answer".into())
+}
+
+/// The extension "Discord status": the song that plays (or `None`: nothing plays,
+/// or the switch is off) goes to the Discord app on this computer.
+#[tauri::command]
+async fn discord_presence(song: Option<DiscordSong>) -> CmdResult<()> {
+    tokio::task::spawn_blocking(move || discord_set(song.as_ref())).await.map_err(|e| e.to_string())?
+}
+
 // ---------- global hotkeys ----------
 
 /// A key that works while another program is in front (the extension "Global
@@ -1760,6 +1870,7 @@ fn main() {
             reveal_log,
             window_mode,
             global_keys,
+            discord_presence,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start femboy spotify");

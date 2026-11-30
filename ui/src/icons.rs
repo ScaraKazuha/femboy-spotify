@@ -219,6 +219,7 @@ const SLOTS: &[(&str, &str)] = &[
     ("romanize", "mic"),
     ("listenbrainz", "stats"),
     ("popularity", "stats"),
+    ("discord", "users"),
     // no picture: nothing is shown
     ("timer-off", ""),
     ("end-of-song", ""),

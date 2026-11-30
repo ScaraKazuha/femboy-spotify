@@ -504,6 +504,7 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
         // lyrics strip in the tab as it is)
         "window_mode" => Value::Null,
         "global_keys" => json!([]),
+        "discord_presence" => Value::Null,
         "add_to_queue" => {
             let ok = with_remote(|r| {
                 if r.active.is_some() {

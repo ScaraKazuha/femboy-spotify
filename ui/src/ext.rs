@@ -104,6 +104,15 @@ pub const EXTS: &[Ext] = &[
         network: false,
     },
     Ext {
+        id: "discord",
+        name: "Discord status",
+        desc: "your Discord profile shows the song that plays here, with its cover: \"Listening to Femboy Spotify\". Works while Discord runs on this computer; nothing is shown in shy mode or while the music is paused",
+        icon: "discord",
+        default_on: false,
+        labs: false,
+        network: true,
+    },
+    Ext {
         id: "global-keys",
         name: "Global hotkeys",
         desc: "work while a game or another program is in front: Ctrl+Alt+Space or Ctrl+Alt+P play / pause, Ctrl+Alt+→ next, Ctrl+Alt+← previous, Ctrl+Alt+↑ / ↓ volume, Ctrl+Alt+L like the song. Their keys are changed on the Shortcuts tab",
@@ -236,6 +245,7 @@ pub fn sends_to(id: &str) -> &'static str {
     match id {
         "lrclib" => "lrclib.net",
         "listenbrainz" => "listenbrainz.org",
+        "discord" => "Discord, through the Discord app on this computer",
         _ => "another site",
     }
 }
@@ -500,6 +510,10 @@ pub fn toggled(id: &str, on: bool) {
         }
         // the hearts of the song that plays come and go with the switch
         crate::stats::draw_now_rating();
+    }
+    // the Discord status comes or goes at once; shy mode takes it away too
+    if id == "discord" || id == "shy-mode" {
+        discord_update(id == "discord" && on);
     }
     if id == "now-playing-file" {
         // (switched on: the song that plays is written at once, whatever was written before)
@@ -838,6 +852,41 @@ fn shy_mark(on: bool) {
     toggle(&el("btn-avatar"), "shy", on);
 }
 
+// ---------- the Discord status ----------
+
+thread_local! {
+    /// what the Discord app was last told ("": no status, or nothing was told yet)
+    static DISCORD_SENT: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+/// The extension "Discord status": the song that plays is shown on the user's
+/// Discord profile ("Listening to Femboy Spotify"), through the Discord app on this
+/// computer. No status while nothing plays, in shy mode, or with the switch off.
+/// Called when a song changes, starts or stops, and when the switch or shy mode is
+/// used (`say`: a failure is said, as after the switch was just switched on).
+pub fn discord_update(say: bool) {
+    let (song, key) = st(|s| {
+        let showing = is_on(s, "discord") && !is_on(s, "shy-mode") && s.playing;
+        let Some(t) = s.now.as_ref().filter(|t| showing && is_song(t)) else { return (None, String::new()) };
+        // when the song began, by the clock (Discord draws its time bar from this);
+        // counted in steps of three seconds, so a status is not sent again for a wobble
+        let start = js_sys::Date::now() - s.position();
+        let key = format!("{} {}", t.uri, (start / 3000.0).round());
+        let cover = t.image_large.as_ref().or(t.image.as_ref());
+        let song = json!({ "title": t.name, "artist": t.artists, "album": t.album, "image": cover, "start": start, "end": start + t.duration_ms });
+        (Some(song), key)
+    });
+    if DISCORD_SENT.with(|l| l.replace(key.clone())) == key {
+        return;
+    }
+    spawn(async move {
+        let sent = invoke::<()>("discord_presence", json!({ "song": song })).await;
+        if let (Err(e), true) = (sent, say) {
+            toast(format!("no Discord status yet: {e}. It shows once Discord runs"));
+        }
+    });
+}
+
 // ---------- the now-playing file ----------
 
 thread_local! {
@@ -859,6 +908,8 @@ const NP_MAX_CHARS: usize = 250;
 /// when the song changes and when it starts or stops playing; nothing is done
 /// while the switch is off or when the files say it already.
 pub fn write_now_playing() {
+    // (the Discord status changes at the same moments: a song changes, starts or stops)
+    discord_update(false);
     let Some((text, json)) = st(|s| {
         if !is_on(s, "now-playing-file") {
             return None;
