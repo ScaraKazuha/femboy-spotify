@@ -520,7 +520,7 @@ pub fn click(action: &str, arg: &str, el: &Element) {
         ("snip" | "usnip" | "usnip-on" | "usnip-edit" | "usnip-del" | "usercss", _) => snippets::click(action, arg),
         ("backup", _) => backup::click(arg),
         // the Shortcuts tab: a row waits for its new key, reset, the cheat sheet
-        ("key" | "keys", _) => crate::keys::click(action, arg, el),
+        ("key" | "gkey" | "keys", _) => crate::keys::click(action, arg, el),
         // a page's card on the Library page
         ("page", id) => crate::pages::open(id),
         // the trash bin: its chip on an artist's page, the buttons of its own page

@@ -106,7 +106,7 @@ pub const EXTS: &[Ext] = &[
     Ext {
         id: "global-keys",
         name: "Global hotkeys",
-        desc: "work while a game or another program is in front: Ctrl+Alt+Space or Ctrl+Alt+P play / pause, Ctrl+Alt+→ next, Ctrl+Alt+← previous, Ctrl+Alt+↑ / ↓ volume, Ctrl+Alt+L like the song",
+        desc: "work while a game or another program is in front: Ctrl+Alt+Space or Ctrl+Alt+P play / pause, Ctrl+Alt+→ next, Ctrl+Alt+← previous, Ctrl+Alt+↑ / ↓ volume, Ctrl+Alt+L like the song. Their keys are changed on the Shortcuts tab",
         icon: "shortcuts",
         default_on: false,
         labs: false,
@@ -313,7 +313,9 @@ pub fn start() {
 /// Windows (or lets them go). A key another program holds already is named, once.
 pub fn global_keys(on: bool) {
     crate::util::spawn(async move {
-        let taken: Vec<String> = invoke("global_keys", json!({ "on": on })).await.unwrap_or_default();
+        // (switched off: no key at all)
+        let keys = if on { crate::keys::global_list() } else { Vec::new() };
+        let taken: Vec<String> = invoke("global_keys", json!({ "keys": keys })).await.unwrap_or_default();
         if !taken.is_empty() {
             let names: Vec<&str> = taken.iter().filter_map(|id| crate::keys::find(id)).map(|a| a.label).collect();
             crate::util::toast(format!("another program holds the key for: {}", names.join(", ").to_lowercase()));

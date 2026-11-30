@@ -289,6 +289,20 @@ fn icon_art(name: &str) -> Option<&'static str> {
         "album-saved" => "album-saved",
         "moon" => "theme-dark",
         "sun" => "theme-light",
+        // the player's own drawings, wherever else these icons stand (a menu, a row
+        // of the settings page): no line icon is left among the drawn ones
+        "next" => "next",
+        "prev" => "previous",
+        "pause" => "pause",
+        "repeat" => "repeat",
+        "repeat-one" => "repeat-one",
+        "volume" => "volume",
+        "volume-off" => "mute",
+        "mic" => "lyrics",
+        "devices" => "devices",
+        "mini" => "mini-player",
+        "fullscreen" => "fullscreen",
+        "check-circle" => "check",
         _ => return None,
     })
 }
@@ -316,6 +330,11 @@ pub fn icon_cls(name: &str, cls: &str) -> String {
         }
         if let Some(fallback) = slot(name) {
             return if has_art(name) { art_img(name, cls) } else { icon_cls(fallback, cls) };
+        }
+        // any other line icon: a picture dropped in under the icon's own name takes
+        // it over (arrow-up.png, arrow-down.png, eye.png, eye-off.png)
+        if has_art(name) {
+            return art_img(name, cls);
         }
     } else if let Some(shape) = crate::spot_icons::spot(name) {
         return format!(r#"<svg class="ico spot {cls}" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">{shape}</svg>"#);

@@ -36,6 +36,7 @@ pub const KEYS: &[&str] = &[
     "npRemember",
     // the Shortcuts tab: the keys the user changed
     "keys",
+    "globalKeys",
     // the lyrics page: the size of its letters, where its lines stand, the song's colours
     "lyrics",
     // the full view: what it shows (its switches are on the Extensions tab)

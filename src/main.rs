@@ -1539,50 +1539,54 @@ fn set_app_id() {}
 
 // ---------- global hotkeys ----------
 
-/// The keys that work while another program is in front (the extension "Global
-/// hotkeys"): the shortcut action the page is told (ui/src/keys.rs), and the key
-/// that is pressed with Ctrl+Alt.
-const GLOBAL_KEYS: &[(&str, tauri_plugin_global_shortcut::Code)] = {
-    use tauri_plugin_global_shortcut::Code;
-    &[
-        // (two keys for play / pause: Ctrl+Alt+Space is held by other programs on
-        // some computers)
-        ("play", Code::Space),
-        ("play", Code::KeyP),
-        ("next", Code::ArrowRight),
-        ("prev", Code::ArrowLeft),
-        ("volume-up", Code::ArrowUp),
-        ("volume-down", Code::ArrowDown),
-        ("like", Code::KeyL),
-    ]
-};
-
-fn global_key(code: tauri_plugin_global_shortcut::Code) -> tauri_plugin_global_shortcut::Shortcut {
-    use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), code)
+/// A key that works while another program is in front (the extension "Global
+/// hotkeys"): the shortcut action it is for (ui/src/keys.rs), the modifiers, and
+/// the key as a `KeyboardEvent.code` ("KeyP", "Space", "ArrowLeft"...).
+#[derive(serde::Deserialize)]
+struct GlobalKey {
+    id: String,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    code: String,
 }
 
-/// Switches the global hotkeys on or off. Answers with the actions whose key another
-/// program holds already (those stay without a key).
+/// The global keys Windows gave us: (the shortcut's id, the action it is for).
+static GLOBAL_KEYS: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Registers exactly these global hotkeys with Windows (none: all are let go).
+/// Answers with the actions that got no key at all, because another program holds
+/// every key they asked for.
 #[tauri::command]
-fn global_keys(app: tauri::AppHandle, on: bool) -> Vec<String> {
-    use tauri_plugin_global_shortcut::GlobalShortcutExt;
-    let keys = app.global_shortcut();
-    let _ = keys.unregister_all();
+fn global_keys(app: tauri::AppHandle, keys: Vec<GlobalKey>) -> Vec<String> {
+    use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
+    let windows = app.global_shortcut();
+    let _ = windows.unregister_all();
+    let mut held = Vec::new();
+    for k in &keys {
+        // (never a key without Ctrl or Alt: it would be taken from every program)
+        let Ok(code) = k.code.parse::<Code>() else { continue };
+        if !(k.ctrl || k.alt) {
+            continue;
+        }
+        let mut mods = Modifiers::empty();
+        mods.set(Modifiers::CONTROL, k.ctrl);
+        mods.set(Modifiers::ALT, k.alt);
+        mods.set(Modifiers::SHIFT, k.shift);
+        let shortcut = Shortcut::new(Some(mods), code);
+        let id = shortcut.id();
+        if windows.register(shortcut).is_ok() {
+            held.push((id, k.id.clone()));
+        }
+    }
     let mut taken: Vec<String> = Vec::new();
-    if on {
-        let mut got: Vec<&str> = Vec::new();
-        for (id, code) in GLOBAL_KEYS {
-            if keys.register(global_key(*code)).is_ok() {
-                got.push(id);
-            }
+    for k in &keys {
+        if !held.iter().any(|(_, a)| *a == k.id) && !taken.contains(&k.id) {
+            taken.push(k.id.clone());
         }
-        // (an action is without a key only when none of its keys could be had)
-        for (id, _) in GLOBAL_KEYS {
-            if !got.contains(id) && !taken.iter().any(|t| t == id) {
-                taken.push(id.to_string());
-            }
-        }
+    }
+    if let Ok(mut now) = GLOBAL_KEYS.lock() {
+        *now = held;
     }
     taken
 }
@@ -1613,8 +1617,9 @@ fn main() {
                     if event.state() != tauri_plugin_global_shortcut::ShortcutState::Pressed {
                         return;
                     }
-                    if let Some((id, _)) = GLOBAL_KEYS.iter().find(|(_, code)| *shortcut == global_key(*code)) {
-                        let _ = app.emit_to("main", "global-key", *id);
+                    let action = GLOBAL_KEYS.lock().ok().and_then(|held| held.iter().find(|(id, _)| *id == shortcut.id()).map(|(_, a)| a.clone()));
+                    if let Some(action) = action {
+                        let _ = app.emit_to("main", "global-key", action);
                     }
                 })
                 .build(),
@@ -1763,6 +1768,20 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The names the page sends for a global hotkey's key (ui/src/keys.rs `code_of`)
+    /// are names the hotkey plugin knows: the keys the app comes with, and one of
+    /// every other kind a user can choose.
+    #[test]
+    fn global_key_names_are_known() {
+        use tauri_plugin_global_shortcut::Code;
+        for name in [
+            "Space", "KeyP", "KeyL", "ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", "Digit7", "F9", "BracketLeft", "BracketRight", "Slash", "Backslash",
+            "Comma", "Period", "Minus", "Equal", "Semicolon", "Quote", "Backquote", "Tab", "Enter", "PageUp", "PageDown", "Home", "End",
+        ] {
+            assert!(name.parse::<Code>().is_ok(), "{name}");
+        }
+    }
 
     #[test]
     fn store_names_are_a_fixed_list() {

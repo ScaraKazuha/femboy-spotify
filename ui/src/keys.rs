@@ -327,9 +327,93 @@ fn save(own: &Own) {
 
 // ---------- the Shortcuts tab ----------
 
+// ---------- global hotkeys ----------
+
+/// The actions that can have a global hotkey (the extension "Global hotkeys": such a
+/// key works while another program is in front), with the keys they come with.
+/// (Two for play / pause: Ctrl+Alt+Space is held by other programs on some computers.)
+pub const GLOBAL: &[(&str, &[&str])] = &[
+    ("play", &["Ctrl+Alt+Space", "Ctrl+Alt+P"]),
+    ("next", &["Ctrl+Alt+ArrowRight"]),
+    ("prev", &["Ctrl+Alt+ArrowLeft"]),
+    ("volume-up", &["Ctrl+Alt+ArrowUp"]),
+    ("volume-down", &["Ctrl+Alt+ArrowDown"]),
+    ("like", &["Ctrl+Alt+L"]),
+];
+
+/// The global keys the user chose (store key "globalKeys": action -> its one combo,
+/// "" for an action without a key).
+fn global_own() -> HashMap<String, String> {
+    store_get("globalKeys", HashMap::new())
+}
+
+/// The global keys of an action as they are now.
+pub fn global_combos(id: &str) -> Vec<String> {
+    match global_own().get(id) {
+        Some(c) if c.is_empty() => Vec::new(),
+        Some(c) if is_combo(c) => vec![c.clone()],
+        _ => GLOBAL.iter().find(|(a, _)| *a == id).map(|(_, keys)| keys.iter().map(|c| c.to_string()).collect()).unwrap_or_default(),
+    }
+}
+
+/// The `KeyboardEvent.code` of a combo's key (the other way round from `key_name`).
+fn code_of(key: &str) -> String {
+    match key {
+        "[" => "BracketLeft".into(),
+        "]" => "BracketRight".into(),
+        "/" => "Slash".into(),
+        k if k.len() == 1 && k.as_bytes()[0].is_ascii_uppercase() => format!("Key{k}"),
+        k if k.len() == 1 && k.as_bytes()[0].is_ascii_digit() => format!("Digit{k}"),
+        k => k.to_string(),
+    }
+}
+
+/// Every global key as the app's side registers it with Windows: the action, the
+/// modifiers, and the key as a `KeyboardEvent.code`.
+pub fn global_list() -> Vec<serde_json::Value> {
+    let mut list = Vec::new();
+    for (id, _) in GLOBAL {
+        for c in global_combos(id) {
+            let (ctrl, alt, shift, key) = parts(&c);
+            list.push(serde_json::json!({ "id": id, "ctrl": ctrl, "alt": alt, "shift": shift, "code": code_of(key) }));
+        }
+    }
+    list
+}
+
+/// A key was pressed while a global row waited: Backspace takes the action's key
+/// away, anything with Ctrl or Alt becomes its one key (taken from another global
+/// action that had it). Then Windows is asked again, when the extension is on.
+fn captured_global(a: &'static Action, combo: &str) {
+    let (ctrl, alt, _, _) = parts(combo);
+    if combo != "Backspace" && !(ctrl || alt) {
+        toast("a global hotkey needs Ctrl or Alt: without one it would take that key from every program");
+        return;
+    }
+    let mut own = global_own();
+    if combo == "Backspace" {
+        own.insert(a.id.to_string(), String::new());
+        toast(format!("{} has no global key now", a.label));
+    } else {
+        for (other, _) in GLOBAL.iter().filter(|(id, _)| *id != a.id) {
+            if global_combos(other).iter().any(|c| c == combo) {
+                own.insert(other.to_string(), String::new());
+            }
+        }
+        own.insert(a.id.to_string(), combo.to_string());
+        toast(format!("{}: {} everywhere", a.label, combo_text(combo)));
+    }
+    store_set("globalKeys", &own);
+    if crate::ext::on("global-keys") {
+        crate::ext::global_keys(true);
+    }
+}
+
 thread_local! {
     /// the action whose row waits for its new key ("press a key…")
     static CAPTURE: Cell<Option<&'static str>> = const { Cell::new(None) };
+    /// that row is one of the global hotkeys
+    static CAPTURE_GLOBAL: Cell<bool> = const { Cell::new(false) };
 }
 
 const WAITING: &str = r#"<span class="keys-wait">press a key…</span>"#;
@@ -361,6 +445,18 @@ pub fn tab_html() -> String {
             )
         })
         .collect();
+    let global: String = GLOBAL
+        .iter()
+        .filter_map(|(id, _)| find(id))
+        .map(|a| {
+            format!(
+                r#"<button class="cz-row cz-key" data-cz="gkey:{}"><span class="cz-text"><span class="cz-name">{}</span></span><span class="keys">{}</span></button>"#,
+                a.id,
+                esc(a.label),
+                keycaps(&global_combos(a.id)),
+            )
+        })
+        .collect();
     format!(
         r#"{head}<div class="cz-form">
       <p class="cz-hint">click a shortcut, then press its new key. Esc leaves it as it was, Backspace takes its key away. A key is known by its place on the keyboard, so it stays the same key on every layout.</p>
@@ -369,7 +465,12 @@ pub fn tab_html() -> String {
         <button class="chip icon-chip" data-cz="keys:reset">{reset}reset all</button>
       </div>
     </div>
-    <div class="cz-list cz-two">{rows}</div>"#,
+    <div class="cz-list cz-two">{rows}</div>
+    {ghead}<div class="cz-form">
+      <p class="cz-hint">these work while a game or another program is in front, once the extension "Global hotkeys" is switched on (Extensions tab). Changed the same way; a global key needs Ctrl or Alt.</p>
+    </div>
+    <div class="cz-list cz-two">{global}</div>"#,
+        ghead = section_head("Global hotkeys"),
         head = section_head("Shortcuts"),
         sheet = icon("shortcuts"),
         reset = icon("reset"),
@@ -403,7 +504,10 @@ pub fn capturing() -> bool {
 fn stop_waiting(row: &Element) {
     remove_class(row, "capture");
     let id = attr(row, "data-cz").unwrap_or_default();
-    let keys = find(id.trim_start_matches("key:")).map(|a| keycaps(&combos(&own(), a))).unwrap_or_default();
+    let keys = match id.strip_prefix("gkey:") {
+        Some(global) => keycaps(&global_combos(global)),
+        None => find(id.trim_start_matches("key:")).map(|a| keycaps(&combos(&own(), a))).unwrap_or_default(),
+    };
     if let Some(k) = query(row, ".keys") {
         k.set_inner_html(&keys);
     }
@@ -425,11 +529,16 @@ pub fn click(action: &str, arg: &str, el: &Element) {
         ("keys", "reset") => {
             CAPTURE.with(|c| c.set(None));
             save(&Own::new());
+            // (the global ones too: Windows is asked again when they are in use)
+            store_remove("globalKeys");
+            if crate::ext::on("global-keys") {
+                crate::ext::global_keys(true);
+            }
             toast("every shortcut has its usual key again ♡");
             customize::redraw();
         }
         ("keys", "cheats") => open_cheats(),
-        ("key", id) => {
+        ("key" | "gkey", id) => {
             let Some(a) = find(id) else { return };
             // the row that waited until now gives up; a second click on it is all that does
             let waited = waiting_row();
@@ -448,6 +557,7 @@ pub fn click(action: &str, arg: &str, el: &Element) {
                 k.set_inner_html(WAITING);
             }
             CAPTURE.with(|c| c.set(Some(a.id)));
+            CAPTURE_GLOBAL.with(|g| g.set(action == "gkey"));
         }
         _ => {}
     }
@@ -457,6 +567,14 @@ pub fn click(action: &str, arg: &str, el: &Element) {
 /// Backspace takes its key away, anything else becomes its only key.
 pub fn captured(combo: &str) {
     let Some(a) = CAPTURE.with(|c| c.take()).and_then(find) else { return };
+    if CAPTURE_GLOBAL.with(|g| g.replace(false)) {
+        if combo != "Escape" {
+            captured_global(a, combo);
+        }
+        customize::redraw();
+        customize::focus_cz(&format!("gkey:{}", a.id));
+        return;
+    }
     if combo != "Escape" {
         let mut own = own();
         let new = Some(combo).filter(|c| *c != "Backspace");
