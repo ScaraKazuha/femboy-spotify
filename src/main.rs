@@ -1545,7 +1545,10 @@ fn set_app_id() {}
 const GLOBAL_KEYS: &[(&str, tauri_plugin_global_shortcut::Code)] = {
     use tauri_plugin_global_shortcut::Code;
     &[
+        // (two keys for play / pause: Ctrl+Alt+Space is held by other programs on
+        // some computers)
         ("play", Code::Space),
+        ("play", Code::KeyP),
         ("next", Code::ArrowRight),
         ("prev", Code::ArrowLeft),
         ("volume-up", Code::ArrowUp),
@@ -1566,10 +1569,17 @@ fn global_keys(app: tauri::AppHandle, on: bool) -> Vec<String> {
     use tauri_plugin_global_shortcut::GlobalShortcutExt;
     let keys = app.global_shortcut();
     let _ = keys.unregister_all();
-    let mut taken = Vec::new();
+    let mut taken: Vec<String> = Vec::new();
     if on {
+        let mut got: Vec<&str> = Vec::new();
         for (id, code) in GLOBAL_KEYS {
-            if keys.register(global_key(*code)).is_err() {
+            if keys.register(global_key(*code)).is_ok() {
+                got.push(id);
+            }
+        }
+        // (an action is without a key only when none of its keys could be had)
+        for (id, _) in GLOBAL_KEYS {
+            if !got.contains(id) && !taken.iter().any(|t| t == id) {
                 taken.push(id.to_string());
             }
         }

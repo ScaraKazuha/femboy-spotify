@@ -106,7 +106,7 @@ pub const EXTS: &[Ext] = &[
     Ext {
         id: "global-keys",
         name: "Global hotkeys",
-        desc: "work while a game or another program is in front: Ctrl+Alt+Space play / pause, Ctrl+Alt+→ next, Ctrl+Alt+← previous, Ctrl+Alt+↑ / ↓ volume, Ctrl+Alt+L like the song",
+        desc: "work while a game or another program is in front: Ctrl+Alt+Space or Ctrl+Alt+P play / pause, Ctrl+Alt+→ next, Ctrl+Alt+← previous, Ctrl+Alt+↑ / ↓ volume, Ctrl+Alt+L like the song",
         icon: "shortcuts",
         default_on: false,
         labs: false,
