@@ -911,6 +911,7 @@ pub fn open_app_menu(btn: Element) {
                 disabled("sparkle", format!("femboy spotify v{v} ♡")),
                 Item::Sep,
                 item("cat", if crate::icons::plain() { "Customize" } else { "Femboy Workspace ♡" }, app::open_customize),
+                item("info", "What's new", crate::whatsnew::open),
                 with_on(
                     item("autostart", "Start with Windows", move || {
                         spawn(async move {

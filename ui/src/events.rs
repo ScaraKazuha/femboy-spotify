@@ -457,6 +457,7 @@ fn bind_chrome() {
     click("btn-menu", |_| menu::open_app_menu(el("btn-menu")));
     click("btn-bell", |_| if st(|s| s.update.is_some()) { show_update() } else { toast("no new notifications ♡") });
     click("update-later", |_| add_class(&el("update"), "hidden"));
+    click("whatsnew-ok", |_| add_class(&el("whatsnew"), "hidden"));
     click("update-go", |_| install_update());
     click("btn-friends", |_| toast("friend activity is coming soon~"));
     click("btn-avatar", |_| {

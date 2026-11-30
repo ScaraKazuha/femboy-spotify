@@ -209,6 +209,16 @@ const SLOTS: &[(&str, &str)] = &[
     ("theme-auto", "devices"),
     ("autostart", "devices"),
     ("pause-big", "play"),
+    // the extensions that shared an icon with another one: each has its own slot
+    ("skip-explicit", "next"),
+    ("skip-episodes", "next"),
+    ("global-keys", "shortcuts"),
+    ("hint-keys", "shortcuts"),
+    ("lrclib", "mic"),
+    ("pretty-lyrics", "mic"),
+    ("romanize", "mic"),
+    ("listenbrainz", "stats"),
+    ("popularity", "stats"),
     // no picture: nothing is shown
     ("timer-off", ""),
     ("end-of-song", ""),
@@ -338,6 +348,13 @@ pub fn icon_cls(name: &str, cls: &str) -> String {
         }
     } else if let Some(shape) = crate::spot_icons::spot(name) {
         return format!(r#"<svg class="ico spot {cls}" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">{shape}</svg>"#);
+    }
+    // a slot without a line shape of its own (the Spotify look, where no picture is
+    // used) is drawn as the icon it stands in for
+    if svg(name).is_empty() {
+        if let Some(fallback) = slot(name).filter(|f| !f.is_empty()) {
+            return icon_cls(fallback, cls);
+        }
     }
     format!(
         r#"<svg class="ico {cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{}</svg>"#,

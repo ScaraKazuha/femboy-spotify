@@ -1138,6 +1138,8 @@ img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
   overflow-y: auto;
   margin: 0 0 16px;
 }
+/* the update log: several versions, so more room */
+.whatsnew-notes { max-height: 46vh; }
 .update-card .custom-actions { justify-content: center; }
 
 .nodevice-card { width: 440px; text-align: center; }

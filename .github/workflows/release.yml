@@ -40,6 +40,21 @@ jobs:
         with:
           node-version: 20
 
+      # the release's text: this version's lines of CHANGELOG.md (the app's updater
+      # shows the same text on its "new version" card), then where the installer is
+      - name: release notes from CHANGELOG.md
+        id: notes
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          {
+            echo "body<<FEMBOY_NOTES_END"
+            awk -v head="## $version" '{ sub(/\r$/, "") } $0 == head { on = 1; next } /^## / { on = 0 } on && NF' CHANGELOG.md
+            echo
+            echo "Installer: Femboy.Spotify_*_x64-setup.exe below ♡ (it updates itself after that; needs Spotify Premium)"
+            echo "FEMBOY_NOTES_END"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -49,9 +64,7 @@ jobs:
           tauriScript: npx --yes @tauri-apps/cli@2
           tagName: ${{ github.ref_name }}
           releaseName: "Femboy Spotify ${{ github.ref_name }}"
-          releaseBody: |
-            Download **Femboy.Spotify_*_x64-setup.exe** below and run it ♡
-            It updates itself after that (watch the bell in the top bar). Needs Spotify Premium.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           includeUpdaterJson: true

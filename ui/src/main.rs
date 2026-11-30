@@ -34,6 +34,7 @@ mod trash;
 mod types;
 mod util;
 mod views;
+mod whatsnew;
 
 use wasm_bindgen::{JsCast, closure::Closure};
 
@@ -83,6 +84,8 @@ fn main() {
     spawn(snippets::load_user_css());
     // a backup was restored (or everything reset) just before this start: say so
     backup::after_reload();
+    // after an update: what is new, once per version
+    whatsnew::greet();
     gloo_timers::callback::Interval::new(250, app::tick).forget();
     motion::start();
     spawn(app::check_for_update());
