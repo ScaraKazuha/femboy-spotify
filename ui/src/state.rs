@@ -273,6 +273,9 @@ pub struct Sleep {
     pub until: f64,
     pub end_of_track: Option<String>,
     pub timer: Option<gloo_timers::callback::Timeout>,
+    /// the song the "end of song" timer paused on, until Spotify says it stopped:
+    /// it is not judged (and skipped) meanwhile, or the skip would start the music again
+    pub stopped_on: Option<String>,
 }
 
 pub struct State {

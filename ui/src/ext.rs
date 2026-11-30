@@ -696,6 +696,9 @@ pub fn loop_set(end: bool, pos: f64) {
         }
         let pos = pos.clamp(0.0, s.duration());
         if end {
+            // (kept clear of the song's end: the seek back must reach Spotify while
+            // this song still plays, not land in the next one)
+            let pos = pos.min(s.duration() - 1500.0);
             if pos < s.loop_a.unwrap_or(0.0) + LOOP_MIN_MS {
                 return Some("a loop ends at least 2 seconds after its start~".to_string());
             }

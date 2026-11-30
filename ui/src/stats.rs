@@ -240,7 +240,10 @@ pub fn account() {
         return;
     }
     let (now, hidden) = (now_ms(), document().hidden());
-    let playing = st(|s| s.playing && !s.buffering && OPEN.with(|o| o.borrow().as_ref().zip(s.now.as_ref()).is_some_and(|(p, n)| p.uri == n.uri)));
+    let (playing, repeat_one) = st(|s| {
+        let playing = s.playing && !s.buffering && OPEN.with(|o| o.borrow().as_ref().zip(s.now.as_ref()).is_some_and(|(p, n)| p.uri == n.uri));
+        (playing, s.repeat == "one")
+    });
     let (last, was_playing, was_hidden) = CLOCK.with(|c| c.replace((now, playing, hidden)));
     if !was_playing {
         return;
@@ -251,10 +254,11 @@ pub fn account() {
         let Some(p) = o.as_mut() else { return false };
         p.ms += (now - last).clamp(0.0, most);
         let length = p.meta.as_ref().map(|m| m.duration_ms).unwrap_or(0.0);
-        length >= PLAY_MS && p.ms >= length
+        repeat_one && length >= PLAY_MS && p.ms >= length
     });
     // the song was heard for its whole length and plays on (repeat one): that play
-    // is done, and another play of the same song starts
+    // is done, and another play of the same song starts. Without repeat one the time
+    // only gets that far after a rewind, and it is still the same play
     if whole {
         if let Some(p) = OPEN.with(|o| o.borrow_mut().take()) {
             let again = Open { uri: p.uri.clone(), t: js_sys::Date::now(), ms: 0.0, meta: p.meta.clone(), album: p.album.clone() };

@@ -1430,6 +1430,10 @@ pub fn apply_remote(r: RemoteState) {
         s.active_device_name = active.map(device_name).or_else(|| r.active_device_name.clone());
         s.playing = r.playing;
         s.buffering = r.playing && r.buffering;
+        // the sleep timer's pause has landed (or another song plays): judge again
+        if s.sleep.stopped_on.is_some() && (!r.playing || s.sleep.stopped_on != r.track_uri) {
+            s.sleep.stopped_on = None;
+        }
         if r.duration_ms > 0.0 {
             s.duration_ms = r.duration_ms;
         }
@@ -1461,8 +1465,10 @@ pub fn apply_remote(r: RemoteState) {
         render_devices();
     }
     // Spotify says the song on screen really plays now (a clicked song is shown a
-    // moment before that): the extensions may judge it, once per start
-    if let Some(uri) = r.track_uri.as_deref().filter(|_| r.playing) {
+    // moment before that): the extensions may judge it, once per start. Not the song
+    // the sleep timer is pausing: it is judged when the user plays it again
+    let held = st(|s| s.sleep.stopped_on.clone());
+    if let Some(uri) = r.track_uri.as_deref().filter(|u| r.playing && held.as_deref() != Some(*u)) {
         let confirmed = st(|s| {
             let t = s.now.clone().filter(|n| n.uri == uri && s.confirmed_uri != uri)?;
             s.confirmed_uri = uri.to_string();
@@ -3113,6 +3119,7 @@ fn check_sleep_on_track_change(uri: &str) {
     let stop = st(|s| s.sleep.end_of_track.as_deref().is_some_and(|u| u != uri));
     if stop {
         clear_sleep();
+        st(|s| s.sleep.stopped_on = Some(uri.to_string()));
         control("pause");
         // (the buddy goes to sleep with it)
         crate::motion::set_asleep();

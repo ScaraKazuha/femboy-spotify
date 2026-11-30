@@ -1895,7 +1895,8 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 [data-look="spotify"] .side-thumbs button.active { box-shadow: 0 0 0 2px #fff; }
 [data-look="spotify"] .trow.menu-open { background: rgba(255, 255, 255, .1); }
 /* Liked Songs: the usual violet-blue cover with a white heart */
-[data-look="spotify"] .liked-cover {
+[data-look="spotify"] .liked-cover,
+[data-look="spotify"] img[src$="icons/liked-cover.png"] {
   content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23450af5'/%3E%3Cstop offset='1' stop-color='%23c4efd9'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3Cpath d='M50 70S29 57 26 45c-2-8 3-15 10-15 6 0 10 4 14 9 4-5 8-9 14-9 7 0 12 7 10 15-3 12-24 25-24 25z' fill='%23fff'/%3E%3C/svg%3E");
 }
 [data-look="spotify"] .tflag { background: #b3b3b3; color: #000; border-radius: 2px; }
