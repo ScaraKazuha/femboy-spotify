@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use femboy_spotify::{
     api::{self, AlbumPage, Api, ArtistPage, Card, LyricsData, Me, Playlist, Releases, SearchResults, Track, TrackDetails, encode_query},
@@ -206,6 +207,8 @@ fn oauth_redirect(app: &AppHandle, url: &tauri::Url) -> bool {
 #[tauri::command]
 async fn logout(state: State<'_, AppState>) -> CmdResult<()> {
     state.core.write().await.take();
+    // (the new releases found for this account are not shown to whoever signs in next)
+    api::forget_releases();
     auth::logout().map_err(err)
 }
 
@@ -259,14 +262,21 @@ async fn track_details(state: State<'_, AppState>, uri: String) -> CmdResult<Tra
 
 /// The new albums and singles of the artists you follow, from the last `days` days
 /// (see `Api::new_releases`). `mode`: "cache" = what was found last time, without
-/// asking Spotify (works before the login is there); "normal" = that too while it
+/// asking Spotify (works before the login is there, for the account whose login is
+/// saved: another account's releases are never the answer); "normal" = that too while it
 /// is younger than six hours, else Spotify is asked; "force" = Spotify is asked now.
 /// While Spotify is asked the page gets "releases-progress" events { done, total }.
 #[tauri::command]
 async fn new_releases(app: AppHandle, state: State<'_, AppState>, days: u32, mode: String) -> CmdResult<Releases> {
     let days = days.clamp(1, 365);
     match mode.as_str() {
-        "cache" => Ok(api::cached_releases(days)),
+        "cache" => {
+            // whose releases may be shown: the account that is signed in, or (before
+            // the login is there) the one whose login is saved
+            let signed_in = state.core.read().await.as_ref().map(|core| core.session.username());
+            let user = signed_in.or_else(auth::saved_user).unwrap_or_default();
+            Ok(api::cached_releases(days, &user))
+        }
         "normal" | "force" => {
             let core = state.core().await?;
             let told = move |done: usize, total: usize| {
@@ -538,7 +548,30 @@ fn scrobble_token_present() -> bool {
 // (the page names the arguments as they are written here)
 #[tauri::command(rename_all = "snake_case")]
 async fn scrobble_submit(artist: String, title: String, album: String, duration_ms: u64, listened_at: i64) -> CmdResult<()> {
+    /// one listen on its way: counted down again however the sending ends
+    struct OnItsWay;
+    impl Drop for OnItsWay {
+        fn drop(&mut self) {
+            SCROBBLES_ON_THEIR_WAY.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    SCROBBLES_ON_THEIR_WAY.fetch_add(1, Ordering::SeqCst);
+    let _on_its_way = OnItsWay;
     scrobble::submit(&artist, &title, &album, duration_ms, listened_at).await.map_err(err)
+}
+
+/// Listens that are being sent to listenbrainz.org right now. Closing the app waits
+/// for them: the song that played when the window was closed is sent only then.
+static SCROBBLES_ON_THEIR_WAY: AtomicUsize = AtomicUsize::new(0);
+/// ...but no longer than this (a listen makes a new connection, and gives up after 8 s).
+const SCROBBLE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Waits until no listen is on its way any more, `longest` at most.
+fn wait_for_scrobbles(longest: std::time::Duration) {
+    let until = std::time::Instant::now() + longest;
+    while SCROBBLES_ON_THEIR_WAY.load(Ordering::SeqCst) > 0 && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 // ---------- remote playback (Spotify Connect) ----------
@@ -1220,12 +1253,22 @@ fn kv_path(name: &str) -> CmdResult<std::path::PathBuf> {
 }
 
 /// Writes the whole file through a temp file, so a crash never leaves half of it.
-fn kv_write(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+/// `kept`: what must not get lost (the ratings, the bin, the custom CSS...) is on
+/// the disk before it gets its name, so a power cut does not leave it empty
+/// either. The now-playing files go without that: they are written anew with
+/// every song.
+fn kv_write(path: &std::path::Path, text: &str, kept: bool) -> std::io::Result<()> {
+    use std::io::Write;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)?;
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    if kept {
+        file.sync_all()?;
+    }
+    drop(file);
     std::fs::rename(&tmp, path)
 }
 
@@ -1286,7 +1329,7 @@ fn kv_get(name: String) -> CmdResult<Option<String>> {
         let tidy = compact_plays(&text, KV_MAX_PLAYS);
         if tidy != text {
             // could not write it back: the page still gets the tidy lines
-            if let Err(e) = kv_write(&path, &tidy) {
+            if let Err(e) = kv_write(&path, &tidy, true) {
                 log_line(&format!("store: could not tidy the play log: {e}"));
             }
             return Ok(Some(tidy));
@@ -1313,7 +1356,7 @@ fn kv_set(name: String, value: String) -> CmdResult<()> {
             _ => Ok(()),
         };
     }
-    kv_write(&path, &value).map_err(err)
+    kv_write(&path, &value, true).map_err(err)
 }
 
 /// Adds one line to the play log.
@@ -1422,12 +1465,37 @@ fn now_playing_ok(text: &str, json: &str) -> CmdResult<()> {
 #[tauri::command(async)]
 fn now_playing_write(text: String, json: String) -> CmdResult<String> {
     now_playing_ok(&text, &json)?;
-    let dir = dirs::document_dir().unwrap_or_else(auth::data_dir).join(NOW_PLAYING_DIR);
+    let dir = now_playing_dir();
     // (one at a time: two songs in quick succession share the temp file's name)
     let _lock = KV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    kv_write(&dir.join("now-playing.txt"), &text).map_err(err)?;
-    kv_write(&dir.join("now-playing.json"), &json).map_err(err)?;
+    kv_write(&dir.join("now-playing.txt"), &text, false).map_err(err)?;
+    kv_write(&dir.join("now-playing.json"), &json, false).map_err(err)?;
     Ok(dir.display().to_string())
+}
+
+fn now_playing_dir() -> std::path::PathBuf {
+    dirs::document_dir().unwrap_or_else(auth::data_dir).join(NOW_PLAYING_DIR)
+}
+
+/// What the now-playing JSON holds once nothing plays any more. `None`: it says
+/// so already, or it is not one of these files (nothing is written then).
+fn now_playing_idle(json: &str) -> Option<&'static str> {
+    let facts: serde_json::Value = serde_json::from_str(json).ok()?;
+    (facts["playing"] == true).then_some(r#"{"playing":false}"#)
+}
+
+/// The app closes: files that still say a song is playing say that nothing is (an
+/// empty line, and "playing": false), or a tool that reads them would show that
+/// song for ever. Only files that are there are written: who never switched the
+/// extension on gets none.
+fn now_playing_stopped() {
+    let dir = now_playing_dir();
+    let _lock = KV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(json) = std::fs::read_to_string(dir.join("now-playing.json")) else { return };
+    if let Some(idle) = now_playing_idle(&json) {
+        let _ = kv_write(&dir.join("now-playing.txt"), "", false);
+        let _ = kv_write(&dir.join("now-playing.json"), idle, false);
+    }
 }
 
 /// Shows the log file in Explorer, selected (to attach it to a bug report). Async:
@@ -1543,6 +1611,11 @@ fn main() {
                     }
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(700));
+                        // the song that was playing is being sent to ListenBrainz:
+                        // it gets a moment more to arrive
+                        wait_for_scrobbles(SCROBBLE_WAIT);
+                        // (after the page's last write: nothing plays here any more)
+                        now_playing_stopped();
                         app.exit(0);
                     });
                 }
@@ -1685,6 +1758,30 @@ mod tests {
         assert!(now_playing_ok("a - b", "[1]").is_err());
         assert!(now_playing_ok("a - b", "not json").is_err());
         assert!(now_playing_ok("a - b", &format!(r#"{{"title":"{}"}}"#, "x".repeat(NOW_PLAYING_MAX_JSON))).is_err());
+    }
+
+    #[test]
+    fn the_now_playing_file_stops_playing_when_the_app_closes() {
+        // a song that was playing: the files are written once more, and as the page may write them
+        let idle = now_playing_idle(r#"{"title":"strawberry milk","playing":true}"#).unwrap();
+        assert!(now_playing_ok("", idle).is_ok());
+        assert_eq!(now_playing_idle(idle), None);
+        // paused, or not one of these files: left as they are
+        assert_eq!(now_playing_idle(r#"{"title":"strawberry milk","playing":false}"#), None);
+        assert_eq!(now_playing_idle("{}"), None);
+        assert_eq!(now_playing_idle("not json"), None);
+    }
+
+    #[test]
+    fn a_stored_file_is_swapped_in_whole() {
+        let dir = std::env::temp_dir().join(format!("femboy-spotify-test-{}", std::process::id()));
+        let path = dir.join("store").join("ratings.json");
+        for (text, kept) in [("first", true), ("second, and longer", false), ("3", true)] {
+            kv_write(&path, text, kept).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+            assert!(!path.with_extension("tmp").exists());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

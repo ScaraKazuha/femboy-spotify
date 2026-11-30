@@ -266,6 +266,19 @@ pub fn init_runtime() {
     }));
 }
 
+/// The account the saved login is for (`None`: no login is saved). Only the name
+/// is read, and nothing is asked of Spotify.
+pub fn saved_user() -> Option<String> {
+    /// (the rest of the file is the login itself: not taken out of it here)
+    #[derive(serde::Deserialize)]
+    struct Saved {
+        username: Option<String>,
+    }
+    let bytes = std::fs::read(data_dir().join("credentials").join("credentials.json")).ok()?;
+    let saved: Saved = serde_json::from_slice(&bytes).ok()?;
+    saved.username.filter(|name| !name.is_empty())
+}
+
 /// Forgets the saved login.
 pub fn logout() -> Result<()> {
     for file in [

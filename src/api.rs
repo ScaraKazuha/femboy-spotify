@@ -236,6 +236,9 @@ struct SeenAlbum {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 struct ReleaseCache {
+    /// the Spotify account whose followed artists these are (the data folder is one
+    /// for everybody who signs in on this PC)
+    user: String,
     fetched_ms: i64,
     partial: bool,
     albums: HashMap<String, SeenAlbum>,
@@ -298,16 +301,34 @@ fn read_release_cache() -> ReleaseCache {
     std::fs::read(releases_path()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
 }
 
-/// Written through a temp file, so a crash never leaves half of it.
+/// What `cache` holds of the account `user`: an empty one (in that account's name)
+/// when it is somebody else's, or says nobody's (a file from before it said whose
+/// it is). Nobody ("") owns nothing.
+fn owned_by(cache: ReleaseCache, user: &str) -> ReleaseCache {
+    if !user.is_empty() && cache.user == user { cache } else { ReleaseCache { user: user.to_string(), ..Default::default() } }
+}
+
+/// Written through a temp file (on the disk before it gets the name), so neither a
+/// crash nor a power cut leaves half of it.
 fn write_release_cache(cache: &ReleaseCache) -> Result<()> {
+    use std::io::Write;
     let path = releases_path();
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, serde_json::to_vec(cache)?)?;
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(&serde_json::to_vec(cache)?)?;
+    file.sync_all()?;
+    drop(file);
     std::fs::rename(&tmp, &path)?;
     Ok(())
+}
+
+/// Logging out: the releases of the account that leaves are not kept for whoever
+/// signs in next.
+pub fn forget_releases() {
+    let _ = std::fs::remove_file(releases_path());
 }
 
 /// The cards of what came out in the last `days` days, newest first. A release
@@ -352,10 +373,11 @@ fn releases_of(cache: &ReleaseCache, days: u32, now: i64) -> Releases {
     Releases { cards: release_cards(cache, days, now), fetched_ms: cache.fetched_ms, partial: cache.partial }
 }
 
-/// The new releases as they were found last time. Never asks Spotify (and needs no
-/// login): the sidebar's dot is worked out from this at every start.
-pub fn cached_releases(days: u32) -> Releases {
-    releases_of(&read_release_cache(), days, now_ms())
+/// The new releases of the account `user` as they were found last time (none when
+/// the file is another account's). Never asks Spotify (and needs no login, only
+/// the name): the sidebar's dot is worked out from this at every start.
+pub fn cached_releases(days: u32, user: &str) -> Releases {
+    releases_of(&owned_by(read_release_cache(), user), days, now_ms())
 }
 
 /// A release as its artist lists it: the first version of an album or a single.
@@ -1142,7 +1164,9 @@ impl Api {
     pub async fn new_releases(&self, days: u32, force: bool, progress: impl Fn(usize, usize) + Send) -> Result<Releases> {
         let _one_at_a_time = RELEASES_FETCH.lock().await;
         let now = now_ms();
-        let mut cache = read_release_cache();
+        // (another account's file counts as none: it is never the answer, and what is
+        // written from here on carries this account's name)
+        let mut cache = owned_by(read_release_cache(), &self.session.username());
         if !force && (0..RELEASES_FRESH_MS).contains(&(now - cache.fetched_ms)) {
             return Ok(releases_of(&cache, days, now));
         }
@@ -1678,6 +1702,27 @@ mod tests {
         assert_eq!(uris(90), ["tomorrow", "today", "last-week", "last-month", "year-new", "year-seen-long-ago"]);
         let today = &release_cards(&cache, 7, now)[1];
         assert!(today.precise && today.kind == "single" && today.first_seen_ms == now);
+    }
+
+    #[test]
+    fn the_release_file_of_another_account_counts_as_empty() {
+        let file = || {
+            let mut cache = ReleaseCache { user: "account-a".into(), fetched_ms: 5, ..Default::default() };
+            cache.albums.insert("spotify:album:x".into(), SeenAlbum::default());
+            cache
+        };
+        let own = owned_by(file(), "account-a");
+        assert_eq!((own.user.as_str(), own.fetched_ms, own.albums.len()), ("account-a", 5, 1));
+        // somebody else signed in: nothing of it is left, and it is theirs from here on
+        let other = owned_by(file(), "account-b");
+        assert_eq!((other.user.as_str(), other.fetched_ms, other.albums.len()), ("account-b", 0, 0));
+        // a file from before it said whose it is, and nobody being signed in
+        let old: ReleaseCache = serde_json::from_str(r#"{"fetched_ms":5,"albums":{}}"#).unwrap();
+        assert_eq!(owned_by(old, "account-a").fetched_ms, 0);
+        let nobody: ReleaseCache = serde_json::from_str(r#"{"fetched_ms":5,"albums":{}}"#).unwrap();
+        assert_eq!(owned_by(nobody, "").fetched_ms, 0);
+        // the name is in the file
+        assert!(serde_json::to_string(&file()).unwrap().contains(r#""user":"account-a""#));
     }
 
     #[test]
