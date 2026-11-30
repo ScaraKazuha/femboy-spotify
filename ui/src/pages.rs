@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::app;
 use crate::state::{State, View, st};
-use crate::util::{store_get, store_set};
+use crate::util::{store_get, store_remove, store_set};
 
 pub struct Page {
     /// also the page's `View::name` and its `data-nav` in the sidebar
@@ -170,6 +170,24 @@ pub fn toggle_side(id: &str) {
     let Some(e) = list.iter_mut().find(|e| e.id == id) else { return };
     e.hidden = !e.hidden;
     store_set("sidebar", &list);
+}
+
+/// How many of the sidebar's buttons stand above the divider (store key
+/// "sideShown"). The divider is dragged like a slider: it covers the buttons from
+/// below, the last one first, and the playlists get their room. Nothing stored:
+/// all of them.
+pub fn side_shown() -> usize {
+    store_get("sideShown", usize::MAX)
+}
+
+/// `n` buttons stay above the divider (`None`: all of them, also ones added later).
+pub fn set_side_shown(n: Option<usize>) {
+    match n {
+        Some(n) => {
+            store_set("sideShown", &n);
+        }
+        None => store_remove("sideShown"),
+    }
 }
 
 /// How many playlist thumbnails the sidebar shows.

@@ -293,6 +293,32 @@ img { display: block; }
 .side-btn.ribbon .ico { width: 36px; height: 36px; stroke: var(--plum); stroke-width: 1.6; }
 
 .side-sep { width: 40px; height: 2px; background: var(--line-strong); border-radius: 2px; margin: 4px 0; flex-shrink: 0; }
+/* the line is a slider: dragged up, it covers the buttons above it from below and
+   the playlists get their room (events.rs, app::apply_side_cut); the first button
+   always stays. Easier to catch than it looks */
+.side-sep { position: relative; cursor: ns-resize; touch-action: none; transition: transform .12s, background .12s; }
+.side-sep::before { content: ""; position: absolute; inset: -9px -16px; }
+.side-sep:hover, .side-sep.drag { background: var(--pink-2); transform: scaleY(2.5); }
+/* the buttons' box: spaced like the sidebar itself, cut off at its lower edge (its
+   height is written by the slider). The space above is for the first button's glow */
+.side-top {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  overflow: hidden;
+  padding: 6px 0;
+  margin: -6px 0;
+  /* let go, the line glides to the nearest whole button */
+  transition: max-height .2s cubic-bezier(.2, .8, .3, 1);
+}
+.side-top.drag { transition: none; }
+/* a covered button is not there for the keyboard either */
+.side-btn.cut { opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
+@media (prefers-reduced-motion: reduce) { .side-top { transition: none; } }
+[data-look="spotify"] .side-sep:hover, [data-look="spotify"] .side-sep.drag { background: #b3b3b3; }
 
 .side-thumbs {
   display: flex;

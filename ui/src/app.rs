@@ -697,6 +697,64 @@ pub fn render_sidebar() {
     update_sidebar();
     // (the dot that says "something new" is on the button itself: drawn again with it)
     crate::releases::redraw_dot();
+    apply_side_cut();
+}
+
+/// The sidebar's buttons that the divider can put away, in the order they stand:
+/// the ones of `render_sidebar`, then the cat. (Not the logout ribbon at the bottom.)
+pub const SIDE_BUTTONS: &str = ".sidebar .side-btn:not(.ribbon)";
+
+/// How the sidebar's buttons stand in their box (#side-top) when nothing is covered.
+pub struct SideFit {
+    /// where the box starts on the page
+    pub top: f64,
+    /// how tall the box is
+    pub full: f64,
+    /// the middle and the lower edge of every button, counted from the box's top
+    pub mids: Vec<f64>,
+    pub ends: Vec<f64>,
+}
+
+/// Measures `SideFit`: the cover is taken off for the moment of measuring (nothing
+/// is painted meanwhile) and put back as it was. `None` while the sidebar is not
+/// on screen (the window is a strip).
+pub fn measure_side() -> Option<SideFit> {
+    let top_box = try_el("side-top")?;
+    let was = top_box.dyn_ref::<web_sys::HtmlElement>()?.style().get_property_value("max-height").unwrap_or_default();
+    set_style(&top_box, "max-height", "none");
+    let r = top_box.get_bounding_client_rect();
+    let (mids, ends): (Vec<f64>, Vec<f64>) = doc_query_all(SIDE_BUTTONS)
+        .iter()
+        .map(|b| {
+            let b = b.get_bounding_client_rect();
+            ((b.top() + b.bottom()) / 2.0 - r.top(), b.bottom() - r.top())
+        })
+        .unzip();
+    set_style(&top_box, "max-height", &was);
+    (r.height() > 0.0 && !ends.is_empty()).then(|| SideFit { top: r.top(), full: r.height(), mids, ends })
+}
+
+/// How tall the box is when `n` buttons show (at least the first one): down to
+/// just under the last of them, with room for its little shadow.
+pub fn side_height(fit: &SideFit, n: usize) -> f64 {
+    if n >= fit.ends.len() { fit.full } else { fit.ends[n.max(1) - 1] + 4.0 }
+}
+
+/// Covers the sidebar's buttons that are below the divider: it is dragged like a
+/// slider (events.rs) and pages::side_shown says how many buttons stay. While all
+/// of them stay (the usual case) nothing is measured or written.
+pub fn apply_side_cut() {
+    let Some(top_box) = try_el("side-top") else { return };
+    let buttons = doc_query_all(SIDE_BUTTONS);
+    let shown = crate::pages::side_shown().max(1);
+    if shown >= buttons.len() {
+        set_style(&top_box, "max-height", "");
+    } else if let Some(fit) = measure_side() {
+        set_style(&top_box, "max-height", &format!("{:.1}px", side_height(&fit, shown)));
+    }
+    for (i, b) in buttons.iter().enumerate() {
+        toggle(b, "cut", i >= shown);
+    }
 }
 
 /// Marks the sidebar button of the page on screen, and the thumbnail of the open playlist.

@@ -105,6 +105,97 @@ fn bind_bars() {
     bind_bar("vol-bar", |r| set_volume(r * 100.0, true), |r| set_volume(r * 100.0, false));
 }
 
+// ---------- the sidebar's divider (a slider) ----------
+
+/// The line between the sidebar's buttons and the playlists is dragged like a
+/// slider: it follows the pointer and covers the buttons above it from below, so
+/// the playlists get their room. The first button always stays. Let go, it glides
+/// to the nearest whole button; a double click uncovers everything. (Its listeners
+/// are on the line itself: nothing runs until it is touched.)
+fn bind_side_sep() {
+    /// What a drag remembers: how the buttons stand, how far the pointer is from
+    /// the box's lower edge, and how tall the box is now.
+    struct Drag {
+        fit: SideFit,
+        grab: f64,
+        height: f64,
+    }
+    let (Some(sep), Some(top_box)) = (try_el("side-sep"), try_el("side-top")) else { return };
+    let drag: std::rc::Rc<RefCell<Option<Drag>>> = std::rc::Rc::default();
+    {
+        let (sep2, top_box, drag) = (sep.clone(), top_box.clone(), drag.clone());
+        on(&sep, "pointerdown", move |e| {
+            let p: &PointerEvent = e.unchecked_ref();
+            if p.button() != 0 {
+                return;
+            }
+            let Some(fit) = measure_side() else { return };
+            e.prevent_default();
+            // every button is there to be uncovered while the line moves
+            for b in doc_query_all(SIDE_BUTTONS) {
+                remove_class(&b, "cut");
+            }
+            // the box keeps the height it has, in pixels, and follows the pointer
+            // from there (no gliding while it is held)
+            let height = top_box.get_bounding_client_rect().height();
+            add_class(&top_box, "drag");
+            set_style(&top_box, "max-height", &format!("{height:.1}px"));
+            let _ = sep2.set_pointer_capture(p.pointer_id());
+            add_class(&sep2, "drag");
+            let grab = mouse(&e).1 - (fit.top + height);
+            *drag.borrow_mut() = Some(Drag { fit, grab, height });
+        });
+    }
+    {
+        let (top_box, drag) = (top_box.clone(), drag.clone());
+        on(&sep, "pointermove", move |e| {
+            let mut drag = drag.borrow_mut();
+            let Some(d) = drag.as_mut() else { return };
+            let height = (mouse(&e).1 - d.grab - d.fit.top).clamp(side_height(&d.fit, 1), d.fit.full);
+            if (height - d.height).abs() >= 0.5 {
+                d.height = height;
+                set_style(&top_box, "max-height", &format!("{height:.1}px"));
+            }
+        });
+    }
+    for done in ["pointerup", "pointercancel"] {
+        let (sep2, top_box, drag) = (sep.clone(), top_box.clone(), drag.clone());
+        on(&sep, done, move |_| {
+            let Some(d) = drag.borrow_mut().take() else { return };
+            remove_class(&sep2, "drag");
+            remove_class(&top_box, "drag");
+            // a button stays when the line was let go below its middle
+            let all = d.fit.mids.len();
+            let n = d.fit.mids.iter().filter(|m| **m < d.height).count().max(1);
+            crate::pages::set_side_shown(if n >= all { None } else { Some(n) });
+            // the line glides there (style.css), then the covered buttons are put away
+            set_style(&top_box, "max-height", &format!("{:.1}px", side_height(&d.fit, n)));
+            for (i, b) in doc_query_all(SIDE_BUTTONS).iter().enumerate() {
+                toggle(b, "cut", i >= n);
+            }
+            if n >= all {
+                // (all of them again: the box is its own height once more)
+                later(260, apply_side_cut);
+            }
+        });
+    }
+    {
+        let top_box = top_box.clone();
+        on(&sep, "dblclick", move |_| {
+            if crate::pages::side_shown() == usize::MAX {
+                return;
+            }
+            crate::pages::set_side_shown(None);
+            let Some(fit) = measure_side() else { return apply_side_cut() };
+            for b in doc_query_all(SIDE_BUTTONS) {
+                remove_class(&b, "cut");
+            }
+            set_style(&top_box, "max-height", &format!("{:.1}px", fit.full));
+            later(260, apply_side_cut);
+        });
+    }
+}
+
 // ---------- the main panel (event delegation) ----------
 
 /// What a click in the main panel can land on (the hint keys tag these too).
@@ -849,6 +940,7 @@ fn bind_app_events() {
 
 pub fn setup() {
     bind_bars();
+    bind_side_sep();
     bind_main();
     bind_chrome();
     bind_customize();

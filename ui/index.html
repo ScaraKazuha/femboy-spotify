@@ -49,9 +49,13 @@
     <nav class="sidebar panel">
       <!-- library, create, liked songs, queue, recently played and the pages switched on
            on the Layout tab: drawn by app::render_sidebar in the user's order -->
-      <div id="side-nav"></div>
-      <button class="side-btn" data-nav="customize" title="femboy workspace ♡" data-icon="cat"></button>
-      <div class="side-sep"></div>
+      <!-- (in a box of their own: the divider under it is a slider that covers the
+           buttons from below, see app::apply_side_cut and events.rs) -->
+      <div class="side-top" id="side-top">
+        <div id="side-nav"></div>
+        <button class="side-btn" data-nav="customize" title="femboy workspace ♡" data-icon="cat"></button>
+      </div>
+      <div class="side-sep" id="side-sep" title="drag: fewer or more buttons (double click: all of them)"></div>
       <div class="side-thumbs" id="side-thumbs"></div>
       <button class="side-btn ribbon" data-nav="logout" title="log out" data-icon="ribbon"></button>
     </nav>
