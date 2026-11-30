@@ -2804,11 +2804,15 @@ html.lite .devices-pop:not(.hidden), html.lite .right.panel-in, html.lite .right
   background-repeat: no-repeat;
   background-size: 256px 192px;
   pointer-events: none;
-  will-change: transform;
+  will-change: translate;
   /* nowhere until the pointer has moved once */
   visibility: hidden;
 }
 #pet.shown { visibility: visible; }
+/* it takes a step 15 times a second (src/pet.rs writes where it is); between two
+   steps it glides, so it moves as smoothly as the screen can show. Not on its very
+   first step: it would glide in from the window's corner. Turning round is at once */
+#pet.glide { transition: translate 80ms linear; }
 /* until the sheet is drawn: a small copy of the headphones buddy */
 #pet.stand-in {
   width: 40px;

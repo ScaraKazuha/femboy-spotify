@@ -55,9 +55,13 @@ struct Pet {
     startled_until: f64,
     /// it has just got to the pointer: it looks happy until then (s)
     happy_until: f64,
-    /// what was written last (the same is not written twice)
+    /// what was written last (the same is not written twice): where it is, which
+    /// way it is turned (or leans), and its picture
     last_move: String,
+    last_turn: String,
     last_cell: (u32, u32),
+    /// it glides between its steps (from its second step on: style.css `#pet.glide`)
+    glide: bool,
 }
 
 thread_local! {
@@ -119,7 +123,9 @@ pub fn set(on: bool) {
         startled_until: 0.0,
         happy_until: 0.0,
         last_move: String::new(),
+        last_turn: String::new(),
         last_cell: (0, 0),
+        glide: false,
     };
     PET.with(|p| *p.borrow_mut() = Some(pet));
     crate::motion::set_pet(true);
@@ -139,6 +145,10 @@ pub fn step(t: f64) {
         let (x, y) = p.at.unwrap_or(goal);
         if p.at.is_none() {
             add_class(&p.el, "shown");
+        } else if !p.glide {
+            // (it stands somewhere now: from here on it glides from step to step)
+            add_class(&p.el, "glide");
+            p.glide = true;
         }
         let (dx, dy) = (goal.0 - x, goal.1 - y);
         let far = (dx * dx + dy * dy).sqrt();
@@ -166,8 +176,12 @@ pub fn step(t: f64) {
             p.left = dx < 0.0;
         }
         p.steps = p.steps.wrapping_add(1);
-        let beat = p.steps / 3;
-        let moved = if p.sheet {
+        // (its picture changes on every second step while it runs, so its legs keep
+        // up with it; on every third while it stands or sleeps)
+        let beat = if running { p.steps / 2 } else { p.steps / 3 };
+        // where it is: written as `translate`, which glides (style.css); which way it
+        // is turned is written apart from that, so a turn is at once
+        let turn = if p.sheet {
             // which cell of the sheet (column, row)
             let cell = if p.asleep {
                 (beat % 2, 2)
@@ -185,15 +199,19 @@ pub fn step(t: f64) {
                 p.last_cell = cell;
             }
             // (the running pictures look to the right)
-            let mirror = if running && p.left { " scaleX(-1)" } else { "" };
-            format!("translate({x:.0}px, {y:.0}px){mirror}")
+            ("scale", if running && p.left { "-1 1".to_string() } else { "1 1".to_string() })
         } else {
             // the headphones lean into the way they go
             let lean = if running { (dx * 0.4).clamp(-12.0, 12.0) } else { 0.0 };
-            format!("translate({x:.0}px, {y:.0}px) rotate({lean:.0}deg)")
+            ("rotate", format!("{lean:.0}deg"))
         };
+        if turn.1 != p.last_turn {
+            set_style(&p.el, turn.0, &turn.1);
+            p.last_turn = turn.1;
+        }
+        let moved = format!("{x:.1}px {y:.1}px");
         if moved != p.last_move {
-            set_style(&p.el, "transform", &moved);
+            set_style(&p.el, "translate", &moved);
             p.last_move = moved;
         }
     });
