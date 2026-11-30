@@ -1537,6 +1537,46 @@ fn set_app_id() {
 #[cfg(not(windows))]
 fn set_app_id() {}
 
+// ---------- global hotkeys ----------
+
+/// The keys that work while another program is in front (the extension "Global
+/// hotkeys"): the shortcut action the page is told (ui/src/keys.rs), and the key
+/// that is pressed with Ctrl+Alt.
+const GLOBAL_KEYS: &[(&str, tauri_plugin_global_shortcut::Code)] = {
+    use tauri_plugin_global_shortcut::Code;
+    &[
+        ("play", Code::Space),
+        ("next", Code::ArrowRight),
+        ("prev", Code::ArrowLeft),
+        ("volume-up", Code::ArrowUp),
+        ("volume-down", Code::ArrowDown),
+        ("like", Code::KeyL),
+    ]
+};
+
+fn global_key(code: tauri_plugin_global_shortcut::Code) -> tauri_plugin_global_shortcut::Shortcut {
+    use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
+    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), code)
+}
+
+/// Switches the global hotkeys on or off. Answers with the actions whose key another
+/// program holds already (those stay without a key).
+#[tauri::command]
+fn global_keys(app: tauri::AppHandle, on: bool) -> Vec<String> {
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    let keys = app.global_shortcut();
+    let _ = keys.unregister_all();
+    let mut taken = Vec::new();
+    if on {
+        for (id, code) in GLOBAL_KEYS {
+            if keys.register(global_key(*code)).is_err() {
+                taken.push(id.to_string());
+            }
+        }
+    }
+    taken
+}
+
 fn main() {
     set_app_id();
     auth::init_runtime();
@@ -1555,6 +1595,20 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        // global hotkeys: none is registered until the page asks (global_keys); a
+        // press is passed to the page as the name of a shortcut action
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state() != tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        return;
+                    }
+                    if let Some((id, _)) = GLOBAL_KEYS.iter().find(|(_, code)| *shortcut == global_key(*code)) {
+                        let _ = app.emit_to("main", "global-key", *id);
+                    }
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(AppState::default())
         .setup(|app| {
@@ -1690,6 +1744,7 @@ fn main() {
             now_playing_write,
             reveal_log,
             window_mode,
+            global_keys,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start femboy spotify");

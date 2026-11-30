@@ -49,7 +49,8 @@ Everything on it is a switch: what is off costs nothing.
   hint keys (`F`) to click anything without the mouse
 - **playback extras**: skip explicit songs or podcast episodes, a trash bin for songs and artists you never
   want to hear, Shuffle+, an A-B loop, bookmarks (pages, songs, moments in a song), shy mode
-  (nothing is remembered), a now-playing file for OBS, a sleep timer
+  (nothing is remembered), a now-playing file for OBS, a sleep timer, global hotkeys that work while a game
+  or another program is in front (`Ctrl+Alt+Space`, `Ctrl+Alt+←` / `→`, `Ctrl+Alt+↑` / `↓`, `Ctrl+Alt+L`)
 - **Lyrics Plus**: letter size, centred lines, a delay per song, copy, lyrics from LRCLIB when Spotify has none,
   pretty lyrics, Latin letters under Korean and Japanese lines
 - **big views**: a full view of what plays (`F11`), the window as a mini player (`Ctrl+M`) or as a strip of lyrics

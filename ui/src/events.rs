@@ -927,6 +927,12 @@ fn bind_app_events() {
     listen_as("remote", apply_remote);
     listen_as("home", set_home);
     listen("player", |_| on_player_ready());
+    // a global hotkey (the extension "Global hotkeys"): the name of a shortcut action
+    listen("global-key", |v| {
+        if let Some(action) = v.as_str() {
+            crate::ext::global_key(action);
+        }
+    });
     // the window was maximized, restored or made a strip
     listen("window", on_window);
     listen("update-progress", |v| {

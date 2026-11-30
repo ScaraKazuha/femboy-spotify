@@ -104,6 +104,15 @@ pub const EXTS: &[Ext] = &[
         network: false,
     },
     Ext {
+        id: "global-keys",
+        name: "Global hotkeys",
+        desc: "work while a game or another program is in front: Ctrl+Alt+Space play / pause, Ctrl+Alt+→ next, Ctrl+Alt+← previous, Ctrl+Alt+↑ / ↓ volume, Ctrl+Alt+L like the song",
+        icon: "shortcuts",
+        default_on: false,
+        labs: false,
+        network: false,
+    },
+    Ext {
         id: "now-playing-file",
         name: "Now-playing file for OBS",
         desc: "what plays is written into now-playing.txt (\"Artist - Title\") and now-playing.json in Documents\\Femboy Spotify, for a stream overlay to read",
@@ -283,6 +292,9 @@ pub fn start() {
     if pet {
         crate::pet::set(true);
     }
+    if on("global-keys") {
+        global_keys(true);
+    }
     if bin {
         crate::trash::load();
     }
@@ -294,6 +306,25 @@ pub fn start() {
     }
     if ratings {
         crate::stats::load_ratings();
+    }
+}
+
+/// The extension "Global hotkeys" on or off: the app's side registers the keys with
+/// Windows (or lets them go). A key another program holds already is named, once.
+pub fn global_keys(on: bool) {
+    crate::util::spawn(async move {
+        let taken: Vec<String> = invoke("global_keys", json!({ "on": on })).await.unwrap_or_default();
+        if !taken.is_empty() {
+            let names: Vec<&str> = taken.iter().filter_map(|id| crate::keys::find(id)).map(|a| a.label).collect();
+            crate::util::toast(format!("another program holds the key for: {}", names.join(", ").to_lowercase()));
+        }
+    });
+}
+
+/// A global hotkey was pressed (the app's side says which shortcut action it is for).
+pub fn global_key(action: &str) {
+    if let Some(a) = crate::keys::find(action).filter(|_| on("global-keys")) {
+        (a.run)();
     }
 }
 
@@ -486,6 +517,10 @@ pub fn toggled(id: &str, on: bool) {
     // often or too late)
     if id == "lite" {
         crate::motion::set_lite(on);
+    }
+    // Windows is asked for the keys, or gives them back
+    if id == "global-keys" {
+        global_keys(on);
     }
     // the cursor pet comes with its listener and goes with it
     if id == "pet" {
