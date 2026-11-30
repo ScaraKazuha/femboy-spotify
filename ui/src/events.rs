@@ -108,10 +108,11 @@ fn bind_bars() {
 // ---------- the sidebar's divider (a slider) ----------
 
 /// The line between the sidebar's buttons and the playlists is dragged like a
-/// slider: it follows the pointer and covers the buttons above it from below, so
-/// the playlists get their room. The first button always stays. Let go, it glides
-/// to the nearest whole button; a double click uncovers everything. (Its listeners
-/// are on the line itself: nothing runs until it is touched.)
+/// slider: it follows the pointer, and the buttons move up with it and leave under
+/// the first one (which always stays), like a list under its heading, so the
+/// playlists get their room. Let go, it glides to the nearest whole button; a
+/// double click brings every button back. (Its listeners are on the line itself:
+/// nothing runs until it is touched.)
 fn bind_side_sep() {
     /// What a drag remembers: how the buttons stand, how far the pointer is from
     /// the box's lower edge, and how tall the box is now.
@@ -131,13 +132,14 @@ fn bind_side_sep() {
             }
             let Some(fit) = measure_side() else { return };
             e.prevent_default();
-            // every button is there to be uncovered while the line moves
+            // every button is there to come back into view while the line moves
             for b in doc_query_all(SIDE_BUTTONS) {
                 remove_class(&b, "cut");
             }
+            remove_class(&top_box, "empty");
             // the box keeps the height it has, in pixels, and follows the pointer
             // from there (no gliding while it is held)
-            let height = top_box.get_bounding_client_rect().height();
+            let height = top_box.get_bounding_client_rect().height().min(fit.full);
             add_class(&top_box, "drag");
             set_style(&top_box, "max-height", &format!("{height:.1}px"));
             let _ = sep2.set_pointer_capture(p.pointer_id());
@@ -151,7 +153,7 @@ fn bind_side_sep() {
         on(&sep, "pointermove", move |e| {
             let mut drag = drag.borrow_mut();
             let Some(d) = drag.as_mut() else { return };
-            let height = (mouse(&e).1 - d.grab - d.fit.top).clamp(side_height(&d.fit, 1), d.fit.full);
+            let height = (mouse(&e).1 - d.grab - d.fit.top).clamp(0.0, d.fit.full);
             if (height - d.height).abs() >= 0.5 {
                 d.height = height;
                 set_style(&top_box, "max-height", &format!("{height:.1}px"));
@@ -164,16 +166,18 @@ fn bind_side_sep() {
             let Some(d) = drag.borrow_mut().take() else { return };
             remove_class(&sep2, "drag");
             remove_class(&top_box, "drag");
-            // a button stays when the line was let go below its middle
+            // the box shows its lower `height` pixels: a button stays when its
+            // middle is among them
             let all = d.fit.mids.len();
-            let n = d.fit.mids.iter().filter(|m| **m < d.height).count().max(1);
-            crate::pages::set_side_shown(if n >= all { None } else { Some(n) });
-            // the line glides there (style.css), then the covered buttons are put away
-            set_style(&top_box, "max-height", &format!("{:.1}px", side_height(&d.fit, n)));
+            let shown = d.fit.mids.iter().filter(|m| **m >= d.fit.full - d.height).count();
+            crate::pages::set_side_shown(if shown >= all { None } else { Some(shown) });
+            // the line glides there (style.css), and the buttons that left are put away
+            set_style(&top_box, "max-height", &format!("{:.1}px", side_height(&d.fit, shown)));
+            toggle(&top_box, "empty", shown == 0);
             for (i, b) in doc_query_all(SIDE_BUTTONS).iter().enumerate() {
-                toggle(b, "cut", i >= n);
+                toggle(b, "cut", i < all - shown);
             }
-            if n >= all {
+            if shown >= all {
                 // (all of them again: the box is its own height once more)
                 later(260, apply_side_cut);
             }
@@ -190,6 +194,7 @@ fn bind_side_sep() {
             for b in doc_query_all(SIDE_BUTTONS) {
                 remove_class(&b, "cut");
             }
+            remove_class(&top_box, "empty");
             set_style(&top_box, "max-height", &format!("{:.1}px", fit.full));
             later(260, apply_side_cut);
         });

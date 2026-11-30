@@ -173,20 +173,21 @@ pub fn toggle_side(id: &str) {
 }
 
 /// How many of the sidebar's buttons stand above the divider (store key
-/// "sideShown"). The divider is dragged like a slider: it covers the buttons from
-/// below, the last one first, and the playlists get their room. Nothing stored:
+/// "sideOpen"), not counting the first one, which always stays. The divider is
+/// dragged like a slider: pulled up, the buttons move up with it and leave under the
+/// first one, and the playlists get their room. Nothing stored:
 /// all of them.
 pub fn side_shown() -> usize {
-    store_get("sideShown", usize::MAX)
+    store_get("sideOpen", usize::MAX)
 }
 
 /// `n` buttons stay above the divider (`None`: all of them, also ones added later).
 pub fn set_side_shown(n: Option<usize>) {
     match n {
         Some(n) => {
-            store_set("sideShown", &n);
+            store_set("sideOpen", &n);
         }
-        None => store_remove("sideShown"),
+        None => store_remove("sideOpen"),
     }
 }
 

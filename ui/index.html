@@ -49,8 +49,10 @@
     <nav class="sidebar panel">
       <!-- library, create, liked songs, queue, recently played and the pages switched on
            on the Layout tab: drawn by app::render_sidebar in the user's order -->
-      <!-- (in a box of their own: the divider under it is a slider that covers the
-           buttons from below, see app::apply_side_cut and events.rs) -->
+      <!-- (the first of them always stays: #side-first. The others stand in a box of
+           their own: the divider under it is a slider that pushes them up under the
+           first one, like a list under its heading, see app::apply_side_cut and events.rs) -->
+      <div id="side-first"></div>
       <div class="side-top" id="side-top">
         <div id="side-nav"></div>
         <button class="side-btn" data-nav="customize" title="femboy workspace ♡" data-icon="cat"></button>

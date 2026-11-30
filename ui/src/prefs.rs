@@ -28,7 +28,7 @@ pub const KEYS: &[&str] = &[
     // the Layout tab: the sidebar's buttons and thumbnails, the home page, the side panel
     "sidebar",
     // how many of those buttons stand above the divider (it is dragged like a slider)
-    "sideShown",
+    "sideOpen",
     "sideThumbs",
     "sidePins",
     "home",

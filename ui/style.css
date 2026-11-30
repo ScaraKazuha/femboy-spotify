@@ -270,7 +270,7 @@ img { display: block; }
 
 /* the buttons the user can reorder and hide: they stand in the sidebar's own column
    (a box of its own would change the spacing) */
-#side-nav { display: contents; }
+#side-nav, #side-first { display: contents; }
 .side-btn {
   width: 52px;
   height: 52px;
@@ -293,26 +293,27 @@ img { display: block; }
 .side-btn.ribbon .ico { width: 36px; height: 36px; stroke: var(--plum); stroke-width: 1.6; }
 
 .side-sep { width: 40px; height: 2px; background: var(--line-strong); border-radius: 2px; margin: 4px 0; flex-shrink: 0; }
-/* the line is a slider: dragged up, it covers the buttons above it from below and
-   the playlists get their room (events.rs, app::apply_side_cut); the first button
-   always stays. Easier to catch than it looks */
+/* the line is a slider: dragged up, the buttons above it move up with it and leave
+   under the first one (which always stays), like a list under its heading, and the
+   playlists get their room (events.rs, app::apply_side_cut). Easier to catch than
+   it looks */
 .side-sep { position: relative; cursor: ns-resize; touch-action: none; transition: transform .12s, background .12s; }
 .side-sep::before { content: ""; position: absolute; inset: -9px -16px; }
 .side-sep:hover, .side-sep.drag { background: var(--pink-2); transform: scaleY(2.5); }
-/* the buttons' box: spaced like the sidebar itself, cut off at its lower edge (its
-   height is written by the slider). The space above is for the first button's glow */
+/* the box of the buttons that can leave: spaced like the sidebar itself. Its height
+   is written by the slider; made lower, it keeps its lower edge and what does not
+   fit is cut off at the upper one */
 .side-top {
   width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
   /* (with every optional page switched on in a low window there is not room for all
      the buttons: the playlists give way first (.side-thumbs), then this box scrolls,
      so the logout ribbon never leaves the panel) */
   flex-shrink: 1;
-  min-height: 62px;
+  min-height: 0;
   overflow: hidden;
   scrollbar-width: none;
   padding: 6px 0;
@@ -321,11 +322,15 @@ img { display: block; }
   transition: max-height .2s cubic-bezier(.2, .8, .3, 1);
 }
 .side-top.drag { transition: none; }
-/* (it scrolls only while the slider covers nothing: what the slider covers stays covered) */
+/* (the slider at work: the buttons stand at the box's lower edge) */
+.side-top[style*="max-height"] { justify-content: flex-end; }
+/* (no button left in it: it takes no room at all, not even its spacing) */
+.side-top.empty { margin: -10px 0; padding: 0; }
+/* (it scrolls only while the slider is not used) */
 .side-top:not([style*="max-height"]) { overflow-y: auto; }
 .side-top::-webkit-scrollbar { display: none; }
 .side-thumbs { flex-shrink: 1000; }
-/* a covered button is not there for the keyboard either */
+/* a button that left is not there for the keyboard either */
 .side-btn.cut { opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
 @media (prefers-reduced-motion: reduce) { .side-top { transition: none; } }
 [data-look="spotify"] .side-sep:hover, [data-look="spotify"] .side-sep.drag { background: #b3b3b3; }
