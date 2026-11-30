@@ -812,7 +812,7 @@ fn palette_items() -> Vec<Item> {
         items.extend(mine.into_iter().map(|p| if safe { disabled("", p.name) } else { entry(p) }));
     }
     items.push(Item::Sep);
-    let more = if crate::icons::plain() { "More in Customize…" } else { "More in Marketplace…" };
+    let more = if crate::icons::plain() { "More in Customize…" } else { "More in Femboy Workspace…" };
     items.push(item("palette", more, || app::open_customize_tab("themes")));
     items
 }
@@ -907,7 +907,7 @@ pub fn open_app_menu(btn: Element) {
             vec![
                 disabled("sparkle", format!("femboy spotify v{v} ♡")),
                 Item::Sep,
-                item("cat", if crate::icons::plain() { "Customize" } else { "Customize ♡" }, app::open_customize),
+                item("cat", if crate::icons::plain() { "Customize" } else { "Femboy Workspace ♡" }, app::open_customize),
                 with_on(
                     item("autostart", "Start with Windows", move || {
                         spawn(async move {

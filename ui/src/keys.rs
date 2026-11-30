@@ -492,7 +492,7 @@ pub fn open_cheats() {
     card.set_inner_html(&format!(
         r#"<h2>keyboard shortcuts</h2><div class="cheats" style="--rows: {}">{rows}</div><p class="hint">change them on the Shortcuts tab of the {} page · Esc closes</p>"#,
         ACTIONS.len().div_ceil(2),
-        if crate::icons::plain() { "Customize" } else { "Marketplace" },
+        if crate::icons::plain() { "Customize" } else { "Femboy Workspace" },
     ));
     remove_class(&boxed, "hidden");
 }

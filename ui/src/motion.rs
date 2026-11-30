@@ -5,9 +5,9 @@
 //! while the full view is open, its blurred cover drifting and its record turning.
 //! Also what is stepped picture by picture once the owner has drawn it (the frames
 //! are counted when the app is built, see `Drawn`): the playing row's equalizer and
-//! the buddy blinking, dancing and sleeping. And two things behind switches: the
-//! side panel's cover turning (the snippet "spinning cover") and the cursor pet's
-//! steps (pet.rs).
+//! the buddy blinking, yawning, dancing, talking (while DJ X is on air) and
+//! sleeping. And two things behind switches: the side panel's cover turning (the
+//! snippet "spinning cover") and the cursor pet's steps (pet.rs).
 //!
 //! They used to be endless CSS animations. Those redraw at the screen's refresh rate
 //! (240 times a second on a 240 Hz screen) for as long as they run, which kept
@@ -67,8 +67,15 @@ struct Drawn {
     eq: bool,
     /// the buddy blinks: buddy-blink-1.png to -3.png
     blink: bool,
-    /// the buddy dances: how many of buddy-dance-1.png to -6.png (4 or more, else 0)
+    /// the buddy dances: how many of buddy-dance-1.png to -16.png (4 or more, else 0),
+    /// shown there and back
     dance: usize,
+    /// the buddy talks while DJ X is on air: how many of buddy-talk-1.png to -48.png
+    /// (4 or more, else 0)
+    talk: usize,
+    /// the buddy yawns now and then: how many of buddy-yawn-1.png to -24.png (4 or
+    /// more, else 0)
+    yawn: usize,
     /// the buddy sleeps: how many of buddy-sleep-1.png to -3.png (2 or more, else 0)
     sleep: usize,
 }
@@ -80,6 +87,8 @@ struct BuddyPics {
     still_since: f64,
     /// when the next blink starts (s; 0: not planned yet)
     blink_at: f64,
+    /// that blink is a yawn
+    yawning: bool,
     /// the picture written last ("": the usual one, as the page came)
     last: String,
 }
@@ -561,8 +570,8 @@ fn draw_buddy(c: &Chrome, t: f64, vibing: bool, dj: bool, plain: bool) {
         set(img, "transform", &if pressed { format!("{tf} scale(.9)") } else { tf });
         // its drawn frames, under the sway: it dances, sleeps and blinks
         let d = c.drawn;
-        if d.blink || d.dance > 0 || d.sleep > 0 {
-            buddy_show(img, &buddy_picture(d, t, vibing));
+        if d.blink || d.dance > 0 || d.sleep > 0 || d.talk > 0 || d.yawn > 0 {
+            buddy_show(img, &buddy_picture(d, t, vibing, dj));
         }
     }
     // the floating ♪ (the ::after reads these)
@@ -584,11 +593,12 @@ fn draw_buddy(c: &Chrome, t: f64, vibing: bool, dj: bool, plain: bool) {
     }
 }
 
-/// Which picture the buddy shows now, of the ones that were drawn: it dances while
-/// the music plays (9 frames a second), sleeps after three minutes without music
-/// or once the sleep timer has stopped it (2 a second), and is its usual self the
-/// rest of the time, with a blink every four to seven seconds.
-fn buddy_picture(d: Drawn, t: f64, vibing: bool) -> String {
+/// Which picture the buddy shows now, of the ones that were drawn: while the music
+/// plays it talks when DJ X is on air (8 frames a second) and dances when not (9 a
+/// second, there and back); it sleeps after three minutes without music or once
+/// the sleep timer has stopped it (2 a second), and is its usual self the rest of
+/// the time, with a blink every four to seven seconds, one in seven of them a yawn.
+fn buddy_picture(d: Drawn, t: f64, vibing: bool, dj: bool) -> String {
     BUDDY.with(|b| {
         let mut b = b.borrow_mut();
         if vibing {
@@ -597,11 +607,18 @@ fn buddy_picture(d: Drawn, t: f64, vibing: bool) -> String {
                 ASLEEP.with(|a| a.set(false));
             }
             b.still_since = 0.0;
+            if dj && d.talk > 0 {
+                crate::icons::preload_frames("buddy-talk", d.talk);
+                return crate::icons::frame_src("buddy-talk", (t * 8.0) as usize % d.talk + 1);
+            }
             if d.dance == 0 {
                 return BUDDY_REST.to_string();
             }
             crate::icons::preload_frames("buddy-dance", d.dance);
-            return crate::icons::frame_src("buddy-dance", (t * 9.0) as usize % d.dance + 1);
+            // first to last and back again: 1 2 3 ... n ... 3 2
+            let k = (t * 9.0) as usize % (2 * d.dance - 2);
+            let frame = if k < d.dance { k } else { 2 * d.dance - 2 - k };
+            return crate::icons::frame_src("buddy-dance", frame + 1);
         }
         if b.still_since == 0.0 {
             b.still_since = t;
@@ -610,14 +627,22 @@ fn buddy_picture(d: Drawn, t: f64, vibing: bool) -> String {
             crate::icons::preload_frames("buddy-sleep", d.sleep);
             return crate::icons::frame_src("buddy-sleep", (t * 2.0) as usize % d.sleep + 1);
         }
-        if d.blink {
+        if d.blink || d.yawn > 0 {
             let since = t - b.blink_at;
-            if b.blink_at == 0.0 || since >= 0.3 {
-                // the blink is over (or none was planned yet): the next one
+            // a blink is three frames, a tenth of a second each; a yawn 8 a second
+            let long = if b.yawning { d.yawn as f64 / 8.0 } else { 0.3 };
+            if b.blink_at == 0.0 || since >= long {
+                // it is over (or none was planned yet): the next one, a yawn now and then
                 b.blink_at = t + 4.0 + 3.0 * js_sys::Math::random();
-            } else if since >= 0.0 {
-                // its three frames, a tenth of a second each
-                return crate::icons::frame_src("buddy-blink", (since * 10.0) as usize + 1);
+                b.yawning = d.yawn > 0 && js_sys::Math::random() < 0.14;
+                if b.yawning {
+                    // (seconds away: its frames are loaded now)
+                    crate::icons::preload_frames("buddy-yawn", d.yawn);
+                }
+            } else if since >= 0.0 && b.yawning {
+                return crate::icons::frame_src("buddy-yawn", ((since * 8.0) as usize).min(d.yawn - 1) + 1);
+            } else if since >= 0.0 && d.blink {
+                return crate::icons::frame_src("buddy-blink", ((since * 10.0) as usize).min(2) + 1);
             }
         }
         BUDDY_REST.to_string()
@@ -697,7 +722,9 @@ pub fn start() {
     let drawn = Drawn {
         eq: frames("eq", 4) == 4,
         blink: frames("buddy-blink", 3) == 3,
-        dance: Some(frames("buddy-dance", 6)).filter(|n| *n >= 4).unwrap_or(0),
+        dance: Some(frames("buddy-dance", 16)).filter(|n| *n >= 4).unwrap_or(0),
+        talk: Some(frames("buddy-talk", 48)).filter(|n| *n >= 4).unwrap_or(0),
+        yawn: Some(frames("buddy-yawn", 24)).filter(|n| *n >= 4).unwrap_or(0),
         sleep: Some(frames("buddy-sleep", 3)).filter(|n| *n >= 2).unwrap_or(0),
     };
     // (the buddy's first blink is seconds away: its frames are loaded now)

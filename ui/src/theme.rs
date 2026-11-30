@@ -629,6 +629,10 @@ pub fn apply(animate: bool) {
         };
         let _ = btn.set_attribute("title", title);
     }
+    // the settings page: "Femboy Workspace" in the pink looks, "Customize" in the plain one
+    if let Ok(Some(cat)) = document().query_selector("[data-nav=\"customize\"]") {
+        let _ = cat.set_attribute("title", if spotify { "customize" } else { "femboy workspace ♡" });
+    }
 }
 
 /// The Customize page marks the chosen look and palette, whichever button chose it.

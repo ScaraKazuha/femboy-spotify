@@ -126,7 +126,7 @@ fn entries() -> Vec<Entry> {
     entry(&mut list, "bookmark", "Queue", "page", app::open_queue);
     entry(&mut list, "pie", "Recently played", "page", app::open_recent);
     entry(&mut list, "mic", "Lyrics", "page", || open_page("lyrics"));
-    let customize = if crate::icons::plain() { "Customize" } else { "Marketplace" };
+    let customize = if crate::icons::plain() { "Customize" } else { "Femboy Workspace" };
     for (tab, label, ico) in crate::customize::TABS {
         entry(&mut list, ico, format!("{customize}: {label}"), "page", move || app::open_customize_tab(tab));
     }

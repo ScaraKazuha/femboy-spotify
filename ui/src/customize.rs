@@ -1,4 +1,4 @@
-//! The Customize page ("Marketplace ♡" in the pink looks): looks and the banner,
+//! The Customize page ("Femboy Workspace ♡" in the pink looks): looks and the banner,
 //! the extensions' switches, the snippets and custom CSS (their tab is drawn by
 //! snippets.rs), the keyboard shortcuts (keys.rs), the layout, backup and reset
 //! (backup.rs).
@@ -475,7 +475,7 @@ pub fn html(s: &State, v: &View) -> String {
     <div class="chips cz-tabs">{tabs}</div>
     <div class="cz-body">{body}</div>"#,
         cat = icon("cat"),
-        title = if plain() { "Customize" } else { "Marketplace ♡" },
+        title = if plain() { "Customize" } else { "Femboy Workspace ♡" },
     )
 }
 
