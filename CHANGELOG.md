@@ -4,6 +4,10 @@ The newest version is on top. The app shows this log after it has updated itself
 (and any time from the app menu, top left: "What's new"); the lines of a version are also the
 text of its release on GitHub.
 
+## 1.4.0
+- new drawn icons: arrows and eyes on the Layout tab, a sparkle for the banner, and an icon of its own for nine extensions
+- the cursor pet has its own little character now: it stands, runs after the pointer, falls asleep, and is startled when you wake it (Femboy Workspace, Extensions, "Cursor pet")
+
 ## 1.3.3
 - an update log: after an update the app tells you what is new, and "What's new" in the app menu (top left) shows it any time
 - nine extensions can have a drawn icon of their own
