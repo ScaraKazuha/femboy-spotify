@@ -3537,14 +3537,30 @@ pub async fn check_for_update() {
     });
     remove_class(&el("bell-dot"), "hidden");
     if is_new {
-        toast(format!("femboy spotify {} is out ♡ click the bell", info.version));
+        // said once per version and run: with its own card, asking whether to update
+        // now (at start this is what greets the user). When something else is in the
+        // way (another card, the window as a strip) a toast points at the bell.
+        let strip = document().document_element().is_some_and(|r| r.has_attribute("data-mode"));
+        if !strip && doc_query_all(".overlay:not(.hidden)").is_empty() {
+            show_update();
+        } else {
+            toast(format!("femboy spotify {} is out ♡ click the bell", info.version));
+        }
     }
 }
 
 pub fn show_update() {
     let Some(u) = st(|s| s.update.clone()) else { return };
     leave_small_mode();
-    set_text(&el("update-text"), &format!("version {} is ready (you have {})", u.version, u.current));
+    let text = if crate::icons::plain() {
+        format!("Version {} is out (you have {}). Update now? It takes about a minute, and the app restarts by itself.", u.version, u.current)
+    } else {
+        format!(
+            "femboy spotify {} is out~ want to update now? it takes about a minute, and the app comes right back by itself ♡ (you have {})",
+            u.version, u.current
+        )
+    };
+    set_text(&el("update-text"), &text);
     set_text(&el("update-notes"), u.notes.as_deref().unwrap_or(""));
     toggle(&el("update-notes"), "hidden", u.notes.as_deref().unwrap_or("").is_empty());
     remove_class(&el("update"), "hidden");
