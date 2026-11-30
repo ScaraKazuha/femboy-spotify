@@ -46,6 +46,20 @@ pub fn item(t: Track) -> TrackItem {
     t
 }
 
+impl Track {
+    /// A song of which only the uri is known so far: a row named "..." until the
+    /// app has looked it up (a queued song the cache does not hold yet).
+    pub fn unknown(uri: &str) -> Track {
+        Track { uri: uri.to_string(), id: uri.rsplit(':').next().unwrap_or("").into(), name: "...".into(), ..Default::default() }
+    }
+
+    /// Is this such a stand-in? It is never kept as what is known of the song: a
+    /// song that is in the cache is not asked for again.
+    pub fn is_unknown(&self) -> bool {
+        self.name == "..." && self.artists.is_empty() && self.album.is_empty()
+    }
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Playlist {
@@ -180,6 +194,8 @@ pub struct RemoteState {
     pub volume: Option<f64>,
     pub next_uris: Vec<String>,
     pub queue_uris: Vec<String>,
+    /// the id the device gave each queued song, in the same order ("" for none)
+    pub queue_uids: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

@@ -73,6 +73,8 @@ pub const ACTIONS: &[Action] = &[
     Action { id: "full-view", label: "Full view", defaults: &["F11"], run: crate::fad::open_or_close },
     Action { id: "mini-player", label: "Mini player", defaults: &["Ctrl+M"], run: || app::toggle_window_mode("mini") },
     Action { id: "popup-lyrics", label: "Pop-up lyrics", defaults: &[], run: || app::toggle_window_mode("lyrics") },
+    // song rows (Escape lets the selection go again: see `close_things`)
+    Action { id: "select-all", label: "Select all songs of the page", defaults: &["Ctrl+A"], run: app::select_all },
 ];
 
 /// The actions a key that is held down goes on doing. Every other one runs once
@@ -135,15 +137,18 @@ fn walk_sidebar(forward: bool) {
 
 /// Escape. What lies on top goes first: the tags, the palette or a menu (when one
 /// of them is open the key never gets here: they take it themselves). Then the full
-/// view closes, and a window that is a strip becomes the usual window again.
+/// view closes, and a window that is a strip becomes the usual window again. With
+/// none of that in the way, the rows that are selected are let go.
 fn close_things() {
     crate::hints::clear();
     crate::palette::close();
     crate::menu::close();
     if crate::fad::is_open() {
         crate::fad::close();
-    } else {
+    } else if st(|s| s.small()) {
         app::set_window_mode("normal");
+    } else {
+        app::clear_selection();
     }
 }
 

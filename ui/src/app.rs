@@ -213,21 +213,25 @@ pub fn open_playlist(p: Playlist) {
     });
     let seq = view.seq;
     go(view, true);
-    spawn(async move {
-        match invoke::<Vec<TrackItem>>("playlist_tracks", json!({ "id": p.id })).await {
-            Ok(tracks) => {
-                st(|s| {
-                    s.cache_tracks(&tracks);
-                    s.update_view(seq, |v| {
-                        v.tracks = Some(tracks.clone());
-                        v.loading = false;
-                    });
+    spawn(load_playlist_tracks(seq, p.id));
+}
+
+/// Asks for the songs of the playlist `id` and gives them to its page `seq`
+/// (when it opens, and again after its duplicates were removed).
+async fn load_playlist_tracks(seq: u64, id: String) {
+    match invoke::<Vec<TrackItem>>("playlist_tracks", json!({ "id": id })).await {
+        Ok(tracks) => {
+            st(|s| {
+                s.cache_tracks(&tracks);
+                s.update_view(seq, |v| {
+                    v.tracks = Some(tracks.clone());
+                    v.loading = false;
                 });
-                render_if(seq);
-            }
-            Err(e) => fail(&e),
+            });
+            render_if(seq);
         }
-    });
+        Err(e) => fail(&e),
+    }
 }
 
 pub fn open_playlist_by_id(id: &str) {
@@ -1206,7 +1210,8 @@ fn on_remote_track(uri: String) {
     if uri.starts_with("spotify:media:") {
         return on_dj_media(uri);
     }
-    let known = st(|s| s.cache.get(&uri).cloned().or_else(|| s.queue.iter().find(|x| x.uri == uri).cloned()));
+    // (a stand-in row of the queue page that was played says nothing about the song)
+    let known = st(|s| s.cache.get(&uri).cloned().or_else(|| s.queue.iter().find(|x| x.uri == uri && !x.is_unknown()).cloned()));
     if let Some(t) = known {
         return set_now(t);
     }
@@ -1243,8 +1248,9 @@ pub fn apply_remote(r: RemoteState) {
     let (queue_changed, on_queue, new_track, next_changed) = st(|s| {
         s.devices = r.devices.clone();
         // the queue screen follows what Spotify says comes next
-        let key = format!("{:?}|{:?}", r.queue_uris, r.next_uris);
+        let key = format!("{:?}|{:?}|{:?}", r.queue_uris, r.queue_uids, r.next_uris);
         s.queue_uris = r.queue_uris.clone();
+        s.queue_uids = r.queue_uids.clone();
         s.next_uris = r.next_uris.clone();
         let queue_changed = key != s.queue_key;
         s.queue_key = key;
@@ -1540,6 +1546,11 @@ pub fn play_row(i: usize) {
     // like Spotify: a song picked from search results or history is followed by
     // songs like it (Spotify's song radio), not by the other, unrelated results
     let Some((t, radio)) = st(|s| Some((s.view_track(i)?, s.view.kind == "search" || s.view.name == "recent"))) else { return };
+    // (a queued song that is still being looked up: its row is only a stand-in, and
+    // the player bar would show "..." for as long as it plays)
+    if t.is_unknown() {
+        return toast("that song is still loading~");
+    }
     if radio {
         return play_with_radio(t);
     }
@@ -1622,14 +1633,82 @@ pub fn shuffle_plus_page() {
     shuffle_plus(tracks, &label);
 }
 
-pub fn select_row(i: usize) {
-    st(|s| s.view.selected = Some(i));
-    let main = main_el();
-    for r in query_all(&main, ".trow.selected") {
-        remove_class(&r, "selected");
+/// A click on a song row, like Spotify's: a plain click selects that row alone,
+/// with Ctrl the row is added to the selection or taken out of it again, with
+/// Shift every row from the one clicked before (without Shift) to this one is
+/// selected.
+pub fn select_row(i: usize, ctrl: bool, shift: bool) {
+    st(|s| {
+        let v = &mut s.view;
+        v.fit_sel();
+        let rows: Vec<usize> = if shift {
+            let from = v.sel_anchor.unwrap_or(i);
+            (from.min(i)..=from.max(i)).collect()
+        } else if ctrl {
+            let mut rows = v.sel.clone();
+            match rows.binary_search(&i) {
+                Ok(at) => {
+                    rows.remove(at);
+                }
+                Err(at) => rows.insert(at, i),
+            }
+            rows
+        } else {
+            vec![i]
+        };
+        if !shift || v.sel_anchor.is_none() {
+            v.sel_anchor = Some(i);
+        }
+        v.set_sel(rows);
+    });
+    mark_selected();
+}
+
+/// Ctrl+A: selects every song row of the page (nothing happens on a page without any).
+pub fn select_all() {
+    let n = st(|s| {
+        let v = &mut s.view;
+        let n = match (v.name.as_str(), v.tab.as_str()) {
+            // the search page shows all its songs on one tab, the first four on another
+            ("search", "songs") => v.list().len(),
+            ("search", "all") => v.list().len().min(4),
+            ("search", _) => 0,
+            ("list" | "queue" | "artist" | "recent", _) => v.list().len(),
+            _ => 0,
+        };
+        if n > 0 {
+            v.sel_anchor = Some(0);
+            v.set_sel((0..n).collect());
+        }
+        n
+    });
+    if n > 0 {
+        mark_selected();
+        toast(format!("{n} songs selected: right click one for what to do with them"));
     }
-    if let Some(r) = query(&main, &format!(".trow[data-index=\"{i}\"]")) {
-        add_class(&r, "selected");
+}
+
+/// Escape: no row stays selected. Says whether one was.
+pub fn clear_selection() -> bool {
+    let had = st(|s| {
+        let had = !s.view.sel.is_empty();
+        s.view.set_sel(Vec::new());
+        had
+    });
+    if had {
+        mark_selected();
+    }
+    had
+}
+
+/// Shows the selection on the rows that are on screen (the rows a long list draws
+/// later get it from views::RowOpts).
+fn mark_selected() {
+    let rows = query_all(&main_el(), ".trow[data-index]");
+    let places: Vec<usize> = rows.iter().map(|r| attr(r, "data-index").and_then(|v| v.parse().ok()).unwrap_or(usize::MAX)).collect();
+    let marks: Vec<bool> = st(|s| places.iter().map(|i| s.view.is_selected(*i)).collect());
+    for (row, on) in rows.iter().zip(marks) {
+        toggle(row, "selected", on);
     }
 }
 
@@ -1640,6 +1719,8 @@ pub fn refresh_rows() {
             return false;
         }
         s.view.shown = Some(views::shown_tracks(&s.view));
+        // (the rows show other songs now: what was selected by row number is let go)
+        s.view.fit_sel();
         true
     });
     if ok { draw_rows() } else { render() }
@@ -1806,7 +1887,7 @@ fn jump_to_row(uri: &str) {
     // where the row is in what scrolls, measured on screen like fix_list_window does
     let top = row.get_bounding_client_rect().top() - main.get_bounding_client_rect().top() + f64::from(main.scroll_top());
     main.set_scroll_top((top - f64::from(main.client_height()) / 3.0).max(0.0).round() as i32);
-    select_row(i);
+    select_row(i, false, false);
 }
 
 // ---------- artist, album, radio, cards ----------
@@ -2009,7 +2090,10 @@ pub fn clear_queue() {
     spawn(async {
         match invoke_unit("clear_queue", json!({})).await {
             Ok(()) => {
-                st(|s| s.queue_uris.clear());
+                st(|s| {
+                    s.queue_uris.clear();
+                    s.queue_uids.clear();
+                });
                 render();
                 toast("queue cleared");
             }
@@ -2239,7 +2323,47 @@ async fn reload_playlists() {
     if let Ok(p) = invoke::<Vec<Playlist>>("playlists", json!({})).await {
         st(|s| s.playlists = p);
         render_side_thumbs();
+        load_playlist_index().await;
     }
+}
+
+/// Which of the playlists that can be edited hold which song. The app's side
+/// keeps that list (it reads every playlist anyway when it lists them); here it is
+/// turned round, song by song, for the "Add to playlist" menu and the playlist tags.
+/// Asked for after the playlists were listed.
+async fn load_playlist_index() {
+    let Ok(index) = invoke::<std::collections::HashMap<String, Vec<String>>>("playlist_index", json!({})).await else { return };
+    st(|s| {
+        s.in_playlists.clear();
+        for (playlist, uris) in index {
+            for uri in uris {
+                note_in_playlist(s, uri, &playlist);
+            }
+        }
+    });
+}
+
+/// The song `uri` is in the playlist `id` (now).
+fn note_in_playlist(s: &mut State, uri: String, id: &str) {
+    let ids = s.in_playlists.entry(uri).or_default();
+    if !ids.iter().any(|x| x == id) {
+        ids.push(id.to_string());
+    }
+}
+
+/// The playlist tags on the rows say something else now (they are an extension:
+/// nothing is drawn again while it is off).
+fn redraw_tags() {
+    if st(|s| crate::ext::is_on(s, "playlist-tags") && s.view.tracks.is_some()) {
+        render();
+    }
+}
+
+/// A playlist was just made: the library learns of it and its page opens.
+async fn open_new_playlist(id: String, name: String) {
+    reload_playlists().await;
+    let p = st(|s| s.playlists.iter().find(|p| p.id == id).cloned()).unwrap_or(Playlist { id, name, owner: "you".into(), editable: true, ..Default::default() });
+    open_playlist(p);
 }
 
 pub fn create_playlist() {
@@ -2249,12 +2373,151 @@ pub fn create_playlist() {
         match invoke::<String>("playlist_create", json!({ "name": name })).await {
             Ok(id) => {
                 toast(format!("made {name} ♡"));
-                reload_playlists().await;
-                let p = st(|s| s.playlists.iter().find(|p| p.id == id).cloned())
-                    .unwrap_or(Playlist { id, name, owner: "you".into(), editable: true, ..Default::default() });
-                open_playlist(p);
+                open_new_playlist(id, name).await;
             }
             Err(e) => toast(format!("couldn't make the playlist: {e}")),
+        }
+    });
+}
+
+/// "Make a copy" in a playlist's menu: a new playlist of the user's own with
+/// everything the playlist holds. The app's side reads the playlist itself: the
+/// page's list is not the whole of it (a song that is in it twice shows once).
+pub fn copy_playlist(id: String, name: String) {
+    spawn(async move {
+        let text = "A new playlist of your own with the same songs, in the same order.";
+        let Some(new_name) = ask_name("copy playlist", &format!("{name} (copy)"), "copy", false, text).await else { return };
+        toast("copying the playlist...");
+        match invoke::<String>("playlist_copy", json!({ "playlist": id, "name": new_name })).await {
+            Ok(new_id) => {
+                toast(format!("made {new_name} ♡"));
+                open_new_playlist(new_id, new_name).await;
+            }
+            Err(e) => {
+                // (it may have been made without all its songs: the library shows it then)
+                reload_playlists().await;
+                toast(format!("couldn't copy the playlist: {e}"));
+            }
+        }
+    });
+}
+
+/// The uris of these songs, each one once, in their order.
+fn unique_uris(tracks: &[TrackItem]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    tracks.iter().filter(|t| t.uri.starts_with("spotify:track:") && seen.insert(t.uri.as_str())).map(|t| t.uri.clone()).collect()
+}
+
+/// "Save as playlist" in a page's menu: a new playlist with the songs the page
+/// shows, in the order it shows them (a sorted list, an album, the queue, search
+/// results, a song radio, an artist's popular songs).
+pub fn save_as_playlist() {
+    let (uris, title) = st(|s| (unique_uris(s.view_list()), s.view.title.clone()));
+    if uris.is_empty() {
+        return toast("no songs here to save~");
+    }
+    spawn(async move {
+        let text = format!("A new playlist with the {} this page shows, in this order. Songs only, at most 2000.", count_songs(uris.len()));
+        let default = if title.is_empty() { "My Playlist".to_string() } else { title };
+        let Some(name) = ask_name("save as playlist", &default, "save", false, &text).await else { return };
+        let id = match invoke::<String>("playlist_create", json!({ "name": name })).await {
+            Ok(id) => id,
+            Err(e) => return toast(format!("couldn't make the playlist: {e}")),
+        };
+        match invoke_unit("playlist_add_many", json!({ "playlist": id, "uris": uris })).await {
+            Ok(()) => toast(format!("saved as {name} ♡")),
+            Err(e) => toast(format!("{name} was made, but the songs did not get in: {e}")),
+        }
+        open_new_playlist(id, name).await;
+    });
+}
+
+/// "3 songs", "1 song".
+fn count_songs(n: usize) -> String {
+    if n == 1 { "1 song".to_string() } else { format!("{n} songs") }
+}
+
+/// "Remove duplicates" in the menu of a playlist that can be edited. The page
+/// cannot count them (its list shows every song once): the app's side counts on
+/// the playlist itself, and it alone decides which entries go: the later copies.
+pub fn remove_duplicates(id: String, name: String) {
+    let seq = st(|s| s.view.seq);
+    spawn(async move {
+        let n = match invoke::<usize>("playlist_duplicates", json!({ "playlist": id })).await {
+            Ok(n) => n,
+            Err(e) => return toast(format!("couldn't look for duplicates: {e}")),
+        };
+        if n == 0 {
+            return toast("no duplicates ♡");
+        }
+        let what = if n == 1 { "1 duplicate".to_string() } else { format!("{n} duplicates") };
+        let text = format!("{name} keeps the first copy of every song; the later copies are taken out.");
+        if ask_name(&format!("remove {what}?"), "", "remove", true, &text).await.is_none() {
+            return;
+        }
+        match invoke::<usize>("playlist_dedupe", json!({ "playlist": id })).await {
+            Ok(0) => toast("no duplicates ♡"),
+            Ok(removed) => {
+                st(|s| {
+                    if let Some(p) = s.playlists.iter_mut().find(|p| p.id == id) {
+                        p.total = (p.total - removed as f64).max(0.0);
+                    }
+                });
+                toast(if removed == 1 { "removed 1 duplicate ♡".to_string() } else { format!("removed {removed} duplicates ♡") });
+                // the playlist's page (if it is still the open one) is loaded again
+                if st(|s| s.view.seq == seq && s.view.kind == "playlist" && s.view.id == id) {
+                    load_playlist_tracks(seq, id).await;
+                }
+            }
+            Err(e) => toast(format!("couldn't remove the duplicates: {e}")),
+        }
+    });
+}
+
+/// "Add all to playlist…" in a page's menu: the songs the page shows.
+pub fn add_page_to_playlist(p: Playlist) {
+    let tracks = st(|s| s.view_tracks());
+    add_many_to_playlist(p, tracks);
+}
+
+/// Adds songs to the end of a playlist, in their order. The ones it holds already
+/// are left out (after asking): nothing gets into a playlist twice unnoticed.
+pub fn add_many_to_playlist(p: Playlist, tracks: Vec<TrackItem>) {
+    let uris = unique_uris(&tracks);
+    if uris.is_empty() {
+        return toast("no songs to add~");
+    }
+    spawn(async move {
+        let (new, held): (Vec<String>, Vec<String>) = st(|s| uris.into_iter().partition(|u| !s.in_playlists.get(u).is_some_and(|ids| ids.contains(&p.id))));
+        if new.is_empty() {
+            return toast(format!("{} has all of these songs already ♡", p.name));
+        }
+        if !held.is_empty() {
+            let title = format!("{} already in {}", if held.len() == 1 { "1 song is".to_string() } else { format!("{} songs are", held.len()) }, p.name);
+            let text = format!("Only the other {} will be added.", count_songs(new.len()));
+            if ask_name(&title, "", "add", true, &text).await.is_none() {
+                return;
+            }
+        }
+        match invoke_unit("playlist_add_many", json!({ "playlist": p.id, "uris": new })).await {
+            Ok(()) => {
+                let on_page = st(|s| {
+                    if let Some(x) = s.playlists.iter_mut().find(|x| x.id == p.id) {
+                        x.total += new.len() as f64;
+                    }
+                    for uri in &new {
+                        note_in_playlist(s, uri.clone(), &p.id);
+                    }
+                    (s.view.kind == "playlist" && s.view.id == p.id).then_some(s.view.seq)
+                });
+                toast(format!("added {} to {} ♡", count_songs(new.len()), p.name));
+                match on_page {
+                    // the playlist's own page shows them
+                    Some(seq) => load_playlist_tracks(seq, p.id).await,
+                    None => redraw_tags(),
+                }
+            }
+            Err(e) => toast(format!("couldn't add them: {e}")),
         }
     });
 }
@@ -2330,14 +2593,23 @@ pub fn add_all_to_queue(tracks: Vec<TrackItem>) {
 
 pub fn add_to_playlist(p: Playlist, t: TrackItem) {
     spawn(async move {
+        // a song the playlist holds already goes in a second time only when that is wanted
+        if st(|s| s.in_playlists.get(&t.uri).is_some_and(|ids| ids.contains(&p.id))) {
+            let text = format!("{} is in this playlist already. Add it a second time?", t.name);
+            if ask_name(&format!("already in {}", p.name), "", "add again", true, &text).await.is_none() {
+                return;
+            }
+        }
         match invoke_unit("playlist_add", json!({ "playlist": p.id, "uri": t.uri })).await {
             Ok(()) => {
                 let redraw = st(|s| {
                     if let Some(x) = s.playlists.iter_mut().find(|x| x.id == p.id) {
                         x.total += 1.0;
                     }
+                    note_in_playlist(s, t.uri.clone(), &p.id);
                     if s.view.kind == "playlist" && s.view.id == p.id {
-                        if let Some(list) = s.view.tracks.as_mut() {
+                        // (a playlist's page shows a song once, however often it is in it)
+                        if let Some(list) = s.view.tracks.as_mut().filter(|l| !l.iter().any(|x| x.uri == t.uri)) {
                             list.push(t.clone());
                             return true;
                         }
@@ -2346,6 +2618,8 @@ pub fn add_to_playlist(p: Playlist, t: TrackItem) {
                 });
                 if redraw {
                     render();
+                } else {
+                    redraw_tags();
                 }
                 toast(format!("added to {} ♡", p.name));
             }
@@ -2370,6 +2644,10 @@ pub fn remove_from_playlist(t: TrackItem) {
                         removed += 1.0;
                         p.total = (p.total - removed).max(0.0);
                     }
+                    // (every copy of the song went: the playlist no longer holds it)
+                    if let Some(ids) = s.in_playlists.get_mut(&t.uri) {
+                        ids.retain(|x| *x != id);
+                    }
                 });
                 render_if(seq);
                 toast(format!("removed from {title}"));
@@ -2389,6 +2667,148 @@ pub fn add_to_queue(t: TrackItem) {
             Err(e) => handle_remote_error(&e),
         }
     });
+}
+
+/// "Quick queue" (an extension): the button on a row adds its song to the queue.
+pub fn queue_row(i: usize) {
+    if let Some(t) = st(|s| s.view_track(i)) {
+        add_to_queue(t);
+    }
+}
+
+/// "Play next": the songs go to the front of the queue, in their order, so the
+/// first of them plays right after the current song. The app's side sends the
+/// device its whole queue again for that; a device that does not take it gets the
+/// songs the usual way, at the end of the queue.
+pub fn play_next(tracks: Vec<TrackItem>) {
+    spawn(async move {
+        // (the app's side takes that many at once, like "Add to queue" does)
+        let list: Vec<TrackItem> = tracks.into_iter().filter(|t| t.uri.starts_with("spotify:track:")).take(50).collect();
+        if list.is_empty() {
+            return;
+        }
+        let uris: Vec<&str> = list.iter().map(|t| t.uri.as_str()).collect();
+        let said = if list.len() == 1 { format!("{} plays next ♪", list[0].name) } else { format!("{} songs play next ♪", list.len()) };
+        match invoke_unit("play_next", json!({ "uris": uris })).await {
+            Ok(()) => {
+                st(|s| s.cache_tracks(&list));
+                toast(said);
+            }
+            Err(e) if e.contains(NO_DEVICE) => handle_remote_error(&e),
+            Err(e) => {
+                toast(format!("couldn't put it first ({e}): adding to the end of the queue instead"));
+                for t in &list {
+                    if let Err(e) = invoke_unit("add_to_queue", json!({ "uri": t.uri })).await {
+                        return handle_remote_error(&e);
+                    }
+                }
+                st(|s| s.cache_tracks(&list));
+                toast("added to queue ♪");
+            }
+        }
+    });
+}
+
+/// The remove button of a queued song on the queue page. `uid`: the id the device
+/// gave that queue entry (the button carries it). The entry's song is looked up by
+/// that id; an entry the device gave no id is found by the button's row. The app's
+/// side gets the id and the song, never a place in the queue.
+pub fn queue_remove(uid: &str, btn: &Element) {
+    let row = closest(btn, ".trow[data-index]").and_then(|r| attr(&r, "data-index")).and_then(|i| i.parse::<usize>().ok());
+    let uri = st(|s| {
+        let at = if uid.is_empty() { row.filter(|i| s.queue_uids.get(*i).is_none_or(|u| u.is_empty())) } else { s.queue_uids.iter().position(|u| u == uid) };
+        s.queue_uris.get(at?).cloned()
+    });
+    let Some(uri) = uri else { return toast("that song is not in the queue any more") };
+    let uid = uid.to_string();
+    spawn(async move {
+        // (the page is drawn again when the device says what its queue is now)
+        match invoke_unit("queue_remove", json!({ "uid": uid, "uri": uri })).await {
+            Ok(()) => toast("removed from the queue"),
+            Err(e) if e.contains(NO_DEVICE) => handle_remote_error(&e),
+            Err(e) => toast(format!("couldn't remove it from the queue: {e}")),
+        }
+    });
+}
+
+/// More songs than this are saved to Liked Songs at once only after asking.
+const SAVE_MANY_ASK: usize = 50;
+
+/// Saves many songs to Liked Songs, or removes them (a selection's menu). The
+/// hearts change at once; Spotify is told song by song.
+pub fn set_saved_many(tracks: Vec<TrackItem>, save: bool) {
+    let tracks: Vec<TrackItem> = tracks.into_iter().filter(|t| !t.id.is_empty() && t.uri.starts_with("spotify:track:")).collect();
+    // (only the ones that change)
+    let tracks: Vec<TrackItem> = st(|s| tracks.into_iter().filter(|t| s.saved.contains(&t.id) != save).collect());
+    if tracks.is_empty() {
+        return toast(if save { "they are all in Liked Songs already ♡" } else { "none of them is in Liked Songs" });
+    }
+    spawn(async move {
+        // Taking several songs out of Liked Songs at once is asked about first (Ctrl+A
+        // and one click would otherwise empty it), and so is saving a great many.
+        if !save || tracks.len() > SAVE_MANY_ASK {
+            let (title, ok, text) = if save {
+                (format!("save {}?", count_songs(tracks.len())), "save", "They are added to Liked Songs one by one: this takes a moment.")
+            } else {
+                (format!("remove {}?", count_songs(tracks.len())), "remove", "They are taken out of Liked Songs. Saving them again later puts them at the top, as newly liked.")
+            };
+            if ask_name(&title, "", ok, true, text).await.is_none() {
+                return;
+            }
+        }
+        mark_saved_many(&tracks, save);
+        let mut failed = Vec::new();
+        for t in &tracks {
+            if invoke_unit("set_saved", json!({ "id": t.id, "saved": save })).await.is_err() {
+                failed.push(t.clone());
+            }
+        }
+        let done = count_songs(tracks.len() - failed.len());
+        if failed.is_empty() {
+            toast(if save { format!("added {done} to Liked Songs ♡") } else { format!("removed {done} from Liked Songs") });
+        } else {
+            // the ones Spotify did not take go back to what they were
+            mark_saved_many(&failed, !save);
+            toast(format!("couldn't update {} in Liked Songs", count_songs(failed.len())));
+        }
+    });
+}
+
+/// Shows these songs as liked (or not): in the state, on the rows and on the song that plays.
+fn mark_saved_many(tracks: &[TrackItem], on: bool) {
+    let on_liked = st(|s| {
+        for t in tracks {
+            if on {
+                s.saved.insert(t.id.clone());
+            } else {
+                s.saved.remove(&t.id);
+            }
+        }
+        if let Some(l) = s.liked.as_mut() {
+            if on {
+                // (the newest liked song is the first of the list)
+                for t in tracks.iter().rev() {
+                    if !l.iter().any(|x| x.id == t.id) {
+                        l.insert(0, t.clone());
+                    }
+                }
+            } else {
+                l.retain(|x| !tracks.iter().any(|t| t.id == x.id));
+            }
+        }
+        if s.view.kind == "liked" {
+            s.view.tracks = s.liked.clone();
+            true
+        } else {
+            false
+        }
+    });
+    if on_liked {
+        render();
+    } else {
+        refresh_saved_marks();
+    }
+    render_now_saved();
 }
 
 // ---------- sleep timer: pause after some minutes, or when this song ends ----------
@@ -2969,6 +3389,8 @@ async fn load_library() {
     }
     // (the Layout tab lists the playlists: opened before they arrived, it has none)
     crate::customize::redraw_tab("layout");
+    // which playlist holds which song: the app's side worked it out while it listed them
+    spawn(load_playlist_index());
     spawn(async {
         if let Ok(list) = invoke::<Vec<TrackItem>>("liked", json!({})).await {
             st(|s| {

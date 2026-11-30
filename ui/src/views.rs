@@ -112,12 +112,22 @@ pub struct RowOpts {
     /// long lists draw only the rows near the screen: (first, end, row height);
     /// the rest is empty space of the same height, so scrolling looks the same
     pub window: Option<(usize, usize, f64)>,
-    pub selected: Option<usize>,
+    /// the rows that are selected (their data-index, in rising order): a row that
+    /// is drawn later, as a long list scrolls, is drawn selected too
+    pub sel: Vec<usize>,
     // optional columns (each is filled in by the extension that owns it)
+    /// "quick queue": a button that adds the row's song to the queue
     pub queue_btn: bool,
+    /// the queue page: a button that takes a queued song out again (drawn on the
+    /// rows that are in `State::queue_uris`; the other rows keep the column empty)
     pub remove_btn: bool,
+    /// "popularity meter": five small marks
     pub pop: bool,
     pub rate: bool,
+    /// "playlist tags": the playlists a song is in, as small tags under its artists.
+    /// `Some` while the extension is on, holding the id of the playlist the page
+    /// shows ("" on any other page): its own tag would be on every row
+    pub tags: Option<String>,
 }
 
 impl Default for RowOpts {
@@ -128,11 +138,12 @@ impl Default for RowOpts {
             offset: 0,
             head: true,
             window: None,
-            selected: None,
+            sel: Vec::new(),
             queue_btn: false,
             remove_btn: false,
             pop: false,
             rate: false,
+            tags: None,
         }
     }
 }
@@ -172,7 +183,19 @@ pub const ROW_H: f64 = 60.0;
 /// lists that are not a list page (search, an artist's songs, the queue, history)
 /// follow too.
 pub fn base_opts(s: &State) -> RowOpts {
-    RowOpts { album: !crate::snippets::is_on(s, "hide-album"), ..Default::default() }
+    RowOpts {
+        album: !crate::snippets::is_on(s, "hide-album"),
+        queue_btn: crate::ext::is_on(s, "quick-queue"),
+        pop: crate::ext::is_on(s, "popularity-meter"),
+        tags: crate::ext::is_on(s, "playlist-tags").then(String::new),
+        ..Default::default()
+    }
+}
+
+/// The same for a page that is not a list page (search, an artist's songs, the
+/// history): with the rows that are selected on it.
+fn page_opts(s: &State, v: &View) -> RowOpts {
+    RowOpts { sel: v.sel.clone(), ..base_opts(s) }
 }
 
 /// How the rows of the list page `v` are drawn.
@@ -187,9 +210,40 @@ pub fn row_opts(s: &State, v: &View, len: usize) -> RowOpts {
         album: base.album && v.kind != "album",
         dates: (v.kind == "liked" || v.kind == "playlist") && !crate::snippets::is_on(s, "hide-date"),
         window,
-        selected: v.selected,
+        sel: v.sel.clone(),
+        tags: base.tags.as_ref().map(|_| if v.kind == "playlist" { v.id.clone() } else { String::new() }),
         ..base
     }
+}
+
+/// The five marks of the popularity column: Spotify's own 0 to 100, in fifths.
+fn pop_html(t: &Track) -> String {
+    let p = t.popularity.clamp(0, 100);
+    let lit = ((p + 10) / 20) as usize;
+    format!(
+        r#"<div class="tpop" data-tip="popularity: {p} of 100" aria-label="popularity: {p} of 100">{}{}</div>"#,
+        r#"<i class="on"></i>"#.repeat(lit),
+        "<i></i>".repeat(5 - lit),
+    )
+}
+
+/// How many playlist tags a row shows before the rest becomes "+n".
+const TAGS_SHOWN: usize = 2;
+
+/// The playlists of the user's own that hold the song, as small tags (without the
+/// playlist `here`, the one the page shows). Every row gets the line, also an empty
+/// one: the rows of a list must all be the same height.
+fn tags_html(s: &State, t: &Track, here: &str) -> String {
+    let ids = s.in_playlists.get(&t.uri).map(Vec::as_slice).unwrap_or(&[]);
+    // (in the library's order, whatever order the index came in)
+    let held = |id: &String| *id != here && ids.contains(id);
+    let names: Vec<&str> = if ids.is_empty() { Vec::new() } else { s.playlists.iter().filter(|p| held(&p.id)).map(|p| p.name.as_str()).collect() };
+    let mut tags: String = names.iter().take(TAGS_SHOWN).map(|n| format!(r#"<span class="ttag">{}</span>"#, esc(n))).collect();
+    if names.len() > TAGS_SHOWN {
+        let rest = names[TAGS_SHOWN..].join(", ");
+        tags.push_str(&format!(r#"<span class="ttag more" data-tip="{}">+{}</span>"#, esc(&rest), names.len() - TAGS_SHOWN));
+    }
+    format!(r#"<div class="ttags">{tags}</div>"#)
 }
 
 fn pad(class: &str, rows: usize, h: f64) -> String {
@@ -206,8 +260,9 @@ pub fn tracks_html(s: &State, tracks: &[TrackItem], o: &RowOpts) -> String {
     let bin = crate::trash::in_use(s);
     // (the same two pictures on every row: made once)
     let (play, dots) = (icon("play"), icon("dots"));
+    let (queue_pic, remove_pic) = (if o.queue_btn { icon("queue") } else { String::new() }, if o.remove_btn { icon("queue-remove") } else { String::new() });
     let cell = |shown: bool, html: &str| if shown { html.to_string() } else { String::new() };
-    let mut html = format!(r#"<div class="tracks" style="--cols: {}">"#, grid_cols(o));
+    let mut html = format!(r#"<div class="tracks{}" style="--cols: {}">"#, if o.tags.is_some() { " tagged" } else { "" }, grid_cols(o));
     if o.head {
         html.push_str(&format!(
             r#"<div class="trow head"><div class="tnum">#</div><div>title</div>{}{}{}{}{}<div></div><div class="tdur">{}</div><div></div>{}</div>"#,
@@ -234,29 +289,45 @@ pub fn tracks_html(s: &State, tracks: &[TrackItem], o: &RowOpts) -> String {
             Some(u) => format!(r#"<span class="alink" data-album="{}">{}</span>"#, esc(u), esc(&t.album)),
             None => esc(&t.album),
         };
+        let name = esc(&t.name);
+        let queue_btn = if o.queue_btn {
+            format!(r#"<button class="tqueue" data-cz="queue:{i}" data-tip="add to queue" aria-label="add {name} to queue">{queue_pic}</button>"#)
+        } else {
+            String::new()
+        };
+        // the queue page: a queued song can be taken out again. The button carries
+        // the id the device gave that entry (the same song may be queued twice)
+        let remove_btn = if !o.remove_btn {
+            String::new()
+        } else if i < s.queue_uris.len() {
+            format!(
+                r#"<button class="tremove" data-cz="q-remove:{}" data-tip="remove from queue" aria-label="remove {name} from queue">{remove_pic}</button>"#,
+                esc(s.queue_uids.get(i).map(String::as_str).unwrap_or(""))
+            )
+        } else {
+            "<div></div>".to_string()
+        };
         html.push_str(&format!(
             r#"<div class="trow {playing_cls}{selected_cls}{trashed_cls}" data-index="{i}" data-n="{num}">
         <div class="tnum"><span class="n">{numtxt}</span><button class="tplay" data-play="{i}" data-tip="play {name}" aria-label="play {name}">{play}</button></div>
-        <div class="tmain"><img src="{img}" alt="" loading="lazy"><div class="ttext"><div class="tname">{name}</div><div class="tartist">{flag}{artists}</div></div></div>
+        <div class="tmain"><img src="{img}" alt="" loading="lazy"><div class="ttext"><div class="tname">{name}</div><div class="tartist">{flag}{artists}</div>{tags}</div></div>
         {album}{date}{pop}{rate}{queue_btn}{like}
         <div class="tdur">{dur}</div>
         <button class="tmore" data-more="{i}" data-tip="more options for {name}" aria-label="more options for {name}">{dots}</button>{remove_btn}
       </div>"#,
             playing_cls = if playing { "playing" } else { "" },
-            selected_cls = if o.selected == Some(i) { " selected" } else { "" },
+            selected_cls = if o.sel.binary_search(&i).is_ok() { " selected" } else { "" },
             trashed_cls = if bin && crate::trash::is_binned(s, t) { " trashed" } else { "" },
             num = n + 1,
             numtxt = if playing { "♪".to_string() } else { (n + 1).to_string() },
-            name = esc(&t.name),
             img = thumb(&t.image, small),
             flag = explicit_flag(t),
             artists = artist_links(t),
+            tags = o.tags.as_ref().map(|here| tags_html(s, t, here)).unwrap_or_default(),
             album = if o.album { format!(r#"<div class="talbum">{album_cell}</div>"#) } else { String::new() },
             date = if o.dates { format!(r#"<div class="tdate">{}</div>"#, ago(t.added_at)) } else { String::new() },
-            pop = cell(o.pop, r#"<div class="tpop"></div>"#),
+            pop = if o.pop { pop_html(t) } else { String::new() },
             rate = cell(o.rate, r#"<div class="trate"></div>"#),
-            queue_btn = cell(o.queue_btn, r#"<div class="tqueue"></div>"#),
-            remove_btn = cell(o.remove_btn, r#"<div class="tremove"></div>"#),
             like = like_button(s, t, i),
             dur = fmt(t.duration_ms),
         ));
@@ -270,17 +341,32 @@ pub fn tracks_html(s: &State, tracks: &[TrackItem], o: &RowOpts) -> String {
 
 // ---------- playlist search + sort ----------
 
-pub const SORTS: [(&str, &str); 6] = [
+pub const SORTS: [(&str, &str); 8] = [
     ("custom", "Custom order"),
     ("title", "Title"),
     ("artist", "Artist"),
     ("album", "Album"),
     ("added", "Date added"),
     ("duration", "Duration"),
+    ("popularity", "Popularity"),
+    ("release", "Release year"),
 ];
 
 pub fn sort_label(key: &str) -> &'static str {
     SORTS.iter().find(|(k, _)| *k == key).map(|(_, l)| *l).unwrap_or("Custom order")
+}
+
+/// Which way the page's order runs: "↑" from A or the smallest up, "↓" from the
+/// newest or the largest down, "" for the list's own order. The newest songs and
+/// the most popular ones come first until the order is chosen a second time
+/// (`View::sort_desc`); names and lengths start small.
+pub fn sort_arrow(v: &View) -> &'static str {
+    let falls = match v.sort_key.as_str() {
+        "" | "custom" => return "",
+        "added" | "popularity" | "release" => true,
+        _ => false,
+    };
+    if falls != v.sort_desc { "↓" } else { "↑" }
 }
 
 fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
@@ -302,7 +388,14 @@ pub fn shown_tracks(v: &View) -> Vec<TrackItem> {
         "album" => list.sort_by(|a, b| text(&a.album, &b.album)),
         "added" => list.sort_by(|a, b| b.added_at.unwrap_or(0.0).total_cmp(&a.added_at.unwrap_or(0.0))),
         "duration" => list.sort_by(|a, b| a.duration_ms.total_cmp(&b.duration_ms)),
-        _ => {}
+        "popularity" => list.sort_by(|a, b| b.popularity.cmp(&a.popularity)),
+        "release" => list.sort_by(|a, b| b.year.cmp(&a.year)),
+        // (the list's own order is never turned round)
+        _ => return list,
+    }
+    // the order was chosen a second time: the other way round
+    if v.sort_desc {
+        list.reverse();
     }
     list
 }
@@ -317,8 +410,13 @@ fn list_tools_html(v: &View) -> String {
     }
     let sort = if v.kind != "album" {
         format!(
-            r#"<button class="chip sort-btn" id="list-sort" title="sort">{} {}</button>"#,
+            r#"<button class="chip sort-btn" id="list-sort" title="sort">{} {}{}</button>"#,
             esc(sort_label(if v.sort_key.is_empty() { "custom" } else { &v.sort_key })),
+            // (which way it runs, for every order but the list's own)
+            match sort_arrow(v) {
+                "" => String::new(),
+                arrow => format!("{arrow} "),
+            },
             icon("sort")
         )
     } else {
@@ -796,7 +894,7 @@ fn search_html(s: &State, v: &View) -> String {
         Some(_) if v.loading => loading(),
         Some(r) if r.tracks.is_empty() => empty_html(&format!("nothing found for \"{}\"", esc(&v.q))),
         Some(r) => match v.tab.as_str() {
-            "songs" => tracks_html(s, &r.tracks, &base_opts(s)),
+            "songs" => tracks_html(s, &r.tracks, &page_opts(s, v)),
             "artists" => format!(r#"<div class="cards">{}</div>"#, r.artists.iter().map(card_html2).collect::<String>()),
             "albums" => format!(r#"<div class="cards">{}</div>"#, r.albums.iter().map(card_html2).collect::<String>()),
             _ => {
@@ -818,7 +916,7 @@ fn search_html(s: &State, v: &View) -> String {
       {}
       {}"#,
                     top.unwrap_or_default(),
-                    tracks_html(s, first4, &RowOpts { album: false, head: false, ..base_opts(s) }),
+                    tracks_html(s, first4, &RowOpts { album: false, head: false, ..page_opts(s, v) }),
                     if r.artists.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Artists"), r.artists.iter().take(6).map(card_html2).collect::<String>()) },
                     if r.albums.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Albums"), r.albums.iter().take(6).map(card_html2).collect::<String>()) },
                 )
@@ -845,41 +943,66 @@ fn recent_html(s: &State, v: &View) -> String {
     {}"#,
         icon("pie"),
         list_more("your history", "head-more"),
-        if tracks.is_empty() { String::new() } else { format!("{}{}", section_head("Songs you played here"), tracks_html(s, tracks, &base_opts(s))) }
+        if tracks.is_empty() { String::new() } else { format!("{}{}", section_head("Songs you played here"), tracks_html(s, tracks, &page_opts(s, v))) }
     )
 }
 
-/// The queue page; also returns the rows' tracks (queued songs, then the rest).
-pub fn queue_html(s: &State) -> (String, Vec<TrackItem>) {
-    let queued: Vec<TrackItem> = s.queue_uris.iter().filter_map(|u| s.cache.get(u).cloned()).collect();
-    let rest: Vec<TrackItem> = s
-        .next_uris
-        .iter()
-        .filter(|u| !s.queue_uris.contains(u))
-        .filter_map(|u| s.cache.get(u).cloned())
-        .collect();
-    // (the same columns in the three lists of this page)
-    let opts = base_opts(s);
+/// The rows of the queue page in the order they are numbered: the songs queued by
+/// hand, then the rest of what plays. Also says how many of them are queued.
+pub fn queue_rows(s: &State) -> (Vec<TrackItem>, usize) {
+    // A queued song the app has not looked up yet is a row all the same (named
+    // "..." until app::refresh_queue has fetched it): the queued rows stay in step
+    // with `State::queue_uris` and `queue_uids`, which the remove buttons rely on.
+    let placeholder = |uri: &String| item(Track::unknown(uri));
+    let mut rows: Vec<TrackItem> = s.queue_uris.iter().map(|u| s.cache.get(u).cloned().unwrap_or_else(|| placeholder(u))).collect();
+    let queued = rows.len();
+    rows.extend(s.next_uris.iter().filter(|u| !s.queue_uris.contains(u)).filter_map(|u| s.cache.get(u).cloned()));
+    (rows, queued)
+}
+
+/// The queue page. `v.tracks` holds its rows (`queue_rows`), the first `n_queued`
+/// of them queued by hand.
+fn queue_html(s: &State, v: &View, n_queued: usize) -> String {
+    let rows: &[TrackItem] = v.tracks.as_deref().unwrap_or(&[]);
+    let (queued, rest) = rows.split_at(n_queued.min(rows.len()));
+    // (the same columns in the three lists of this page: the queued songs have a
+    // button that takes them out again, the other rows keep its place empty)
+    let opts = RowOpts { head: false, remove_btn: !queued.is_empty(), ..page_opts(s, v) };
     let now = s.now.as_ref().map(|t| {
         let album = match &t.album_uri {
             Some(u) => format!(r#"<span class="alink" data-album="{}">{}</span>"#, esc(u), esc(&t.album)),
             None => esc(&t.album),
         };
         let album = if opts.album { format!(r#"<div class="talbum">{album}</div>"#) } else { String::new() };
+        // (a cell for every column the lists below have, in grid_cols' order)
+        let pop = if opts.pop { pop_html(t) } else { String::new() };
+        let cell = |shown: bool| if shown { "<div></div>" } else { "" };
         format!(
-            r#"{}<div class="tracks now-row" style="--cols: {}"><div class="trow playing"><div class="tnum"><span class="n">♪</span></div>
-        <div class="tmain"><img src="{}" alt=""><div class="ttext"><div class="tname">{}</div><div class="tartist">{}{}</div></div></div>
-        {album}
-        <div></div><div class="tdur">{}</div><div></div></div></div>"#,
+            r#"{}<div class="tracks now-row{}" style="--cols: {}"><div class="trow playing"><div class="tnum"><span class="n">♪</span></div>
+        <div class="tmain"><img src="{}" alt=""><div class="ttext"><div class="tname">{}</div><div class="tartist">{}{}</div>{}</div></div>
+        {album}{pop}{}{}
+        <div></div><div class="tdur">{}</div><div></div>{}</div></div>"#,
             section_head("Now playing"),
+            if opts.tags.is_some() { " tagged" } else { "" },
             grid_cols(&opts),
             thumb(&t.image, small_thumbs()),
             esc(&t.name),
             explicit_flag(t),
             artist_links(t),
-            fmt(t.duration_ms)
+            opts.tags.as_ref().map(|here| tags_html(s, t, here)).unwrap_or_default(),
+            cell(opts.rate),
+            cell(opts.queue_btn),
+            fmt(t.duration_ms),
+            cell(opts.remove_btn),
         )
     });
+    // what is queued by hand: how many songs, and how long they play together
+    let queued_meta = if queued.is_empty() {
+        String::new()
+    } else {
+        let total: f64 = queued.iter().map(|t| t.duration_ms).sum();
+        format!(" · {} queued, {}", queued.len(), fmt_long(total))
+    };
     let html = format!(
         r#"<div class="list-head"><div class="list-cover recent-art">{bookmark}</div><div>
       <div class="list-kind">queue</div><h1 class="list-title">Queue</h1>
@@ -892,8 +1015,8 @@ pub fn queue_html(s: &State) -> (String, Vec<TrackItem>) {
         bookmark = icon("bookmark"),
         more = list_more("the queue", "head-more"),
         meta = match &s.active_device_name {
-            Some(n) => format!("playing on {}", esc(n)),
-            None => "nothing is playing".into(),
+            Some(n) => format!("playing on {}{queued_meta}", esc(n)),
+            None => format!("nothing is playing{queued_meta}"),
         },
         now = now.as_deref().unwrap_or_default(),
         queued = if queued.is_empty() {
@@ -903,7 +1026,7 @@ pub fn queue_html(s: &State) -> (String, Vec<TrackItem>) {
                 r#"<div class="queue-head">{}<button class="chip icon-chip" id="queue-clear">{}Clear queue</button></div>{}"#,
                 section_head("Next in queue"),
                 icon("clear-queue"),
-                tracks_html(s, &queued, &RowOpts { head: false, ..base_opts(s) })
+                tracks_html(s, queued, &opts)
             )
         },
         rest = if rest.is_empty() {
@@ -913,15 +1036,12 @@ pub fn queue_html(s: &State) -> (String, Vec<TrackItem>) {
             format!(
                 "{}{}",
                 section_head(&format!("Next from: {from}")),
-                tracks_html(s, &rest, &RowOpts { head: false, offset: queued.len(), ..base_opts(s) })
+                tracks_html(s, rest, &RowOpts { offset: queued.len(), sel: opts.sel.clone(), tags: opts.tags.clone(), ..opts })
             )
         },
         empty = if now.is_none() && queued.is_empty() && rest.is_empty() { empty_html("play something and it shows up here~") } else { String::new() },
     );
-    // the rows' songs in the order they are numbered (the two lists are not copied)
-    let mut rows = queued;
-    rows.extend(rest);
-    (html, rows)
+    html
 }
 
 fn artist_html(s: &State, v: &View) -> String {
@@ -989,7 +1109,8 @@ fn artist_html(s: &State, v: &View) -> String {
         // the trash bin's chip (an extension: not there while it is off)
         bin = if crate::ext::is_on(s, "trash-bin") && v.uri.starts_with("spotify:artist:") { crate::trash::artist_chip(s, &v.uri) } else { String::new() },
         more = list_more(&v.title, ""),
-        popular = if v.top.is_empty() { String::new() } else { format!("{}{}", section_head("Popular"), tracks_html(s, &v.top, &base_opts(s))) },
+        // (an artist's "Popular" list always says how popular: its order is that)
+        popular = if v.top.is_empty() { String::new() } else { format!("{}{}", section_head("Popular"), tracks_html(s, &v.top, &RowOpts { pop: true, ..page_opts(s, v) })) },
         albums = if v.albums.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Albums"), cards(&v.albums)) },
         singles = if v.singles.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Singles and EPs"), cards(&v.singles)) },
     )
@@ -1070,6 +1191,12 @@ pub fn page_html(s: &mut State) -> String {
     // so its lists are not copied. Until then `s.view` is empty: everything below
     // gets the page as `v`.
     let mut v = std::mem::take(&mut s.view);
+    // Rows are selected by their number: a selection that no longer fits the rows is
+    // let go before they are drawn (View::fit_sel). A list page and the queue work
+    // their rows out first, below.
+    if !matches!(v.name.as_str(), "list" | "queue") {
+        v.fit_sel();
+    }
     let html = match v.name.as_str() {
         "home" => home_html(s),
         "library" => library_html(s),
@@ -1077,13 +1204,15 @@ pub fn page_html(s: &mut State) -> String {
             if v.tracks.is_some() && !v.loading {
                 v.shown = Some(shown_tracks(&v));
             }
+            v.fit_sel();
             list_html(s, &v)
         }
         "queue" => {
-            let (html, rows) = queue_html(s);
+            let (rows, n_queued) = queue_rows(s);
             v.tracks = Some(rows);
             v.shown = None;
-            html
+            v.fit_sel();
+            queue_html(s, &v, n_queued)
         }
         "lyrics" => lyrics_view_html(s),
         "artist" => artist_html(s, &v),

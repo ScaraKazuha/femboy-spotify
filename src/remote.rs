@@ -18,6 +18,7 @@ use librespot::protocol::{
         PutStateRequest,
     },
     devices::DeviceType,
+    player::ProvidedTrack,
 };
 use protobuf::{EnumOrUnknown, Message as _, MessageField};
 use reqwest::Method;
@@ -64,6 +65,9 @@ pub struct RemoteState {
     pub next_uris: Vec<String>,
     /// songs you put in the queue yourself ("Next in queue")
     pub queue_uris: Vec<String>,
+    /// the id the device gave each of them, in the same order ("" when it gave none):
+    /// the same song queued twice is two entries with two ids
+    pub queue_uids: Vec<String>,
     pub queue_revision: String,
 }
 
@@ -275,12 +279,9 @@ impl Remote {
                 st.repeat_context = o.repeating_context;
                 st.repeat_track = o.repeating_track;
             }
-            st.queue_uris = p
-                .next_tracks
-                .iter()
-                .filter(|t| t.provider == "queue" && t.uri.starts_with("spotify:track:"))
-                .map(|t| t.uri.clone())
-                .collect();
+            let queued = || p.next_tracks.iter().filter(|t| t.provider == "queue" && t.uri.starts_with("spotify:track:"));
+            st.queue_uris = queued().map(|t| t.uri.clone()).collect();
+            st.queue_uids = queued().map(|t| t.uid.clone()).collect();
             st.queue_revision = p.queue_revision.clone();
             st.next_uris = p
                 .next_tracks
@@ -444,18 +445,22 @@ impl Remote {
         }
     }
 
-    /// Drops the songs you queued yourself; the rest of the context keeps playing.
-    pub async fn clear_queue(&self) -> Result<()> {
+    /// Sends the device its queue again with `edit` applied to what comes next (the
+    /// queued songs and the rest of the context, as the device last described them).
+    /// `edit` says no (an error) when there is nothing for it to change: then nothing
+    /// is sent. The device takes the new queue only while its `queue_revision` is
+    /// still the one this was made from.
+    async fn set_queue(&self, edit: impl FnOnce(&mut Vec<ProvidedTrack>) -> Result<()>) -> Result<()> {
         let (next, prev, revision) = {
             let guard = self.cluster.lock().unwrap();
             let p = guard
                 .as_ref()
                 .and_then(|c| c.player_state.as_ref())
                 .ok_or_else(|| anyhow!("nothing is playing"))?;
-            let keep = |t: &librespot::protocol::player::ProvidedTrack| {
-                json!({ "uri": t.uri, "uid": t.uid, "provider": t.provider, "metadata": t.metadata })
-            };
-            let next: Vec<Value> = p.next_tracks.iter().filter(|t| t.provider != "queue").map(keep).collect();
+            let mut next = p.next_tracks.clone();
+            edit(&mut next)?;
+            let keep = |t: &ProvidedTrack| json!({ "uri": t.uri, "uid": t.uid, "provider": t.provider, "metadata": t.metadata });
+            let next: Vec<Value> = next.iter().map(keep).collect();
             let prev: Vec<Value> = p.prev_tracks.iter().map(keep).collect();
             (next, prev, p.queue_revision.clone())
         };
@@ -463,6 +468,54 @@ impl Remote {
             None,
             json!({ "endpoint": "set_queue", "next_tracks": next, "prev_tracks": prev, "queue_revision": revision }),
         )
+        .await
+    }
+
+    /// Drops the songs you queued yourself; the rest of the context keeps playing.
+    pub async fn clear_queue(&self) -> Result<()> {
+        self.set_queue(|next| {
+            next.retain(|t| t.provider != "queue");
+            Ok(())
+        })
+        .await
+    }
+
+    /// Puts songs at the very front of the queue, in the given order: they play
+    /// right after the current song, before anything queued earlier.
+    pub async fn play_next(&self, uris: &[String]) -> Result<()> {
+        if uris.is_empty() {
+            bail!("nothing to play next");
+        }
+        self.set_queue(|next| {
+            let queued = uris.iter().map(|uri| ProvidedTrack {
+                uri: uri.clone(),
+                provider: "queue".into(),
+                metadata: [("is_queued".to_string(), "true".to_string())].into(),
+                // (no uid: the device gives the entry one, as it does for "add to queue")
+                ..Default::default()
+            });
+            next.splice(0..0, queued);
+            Ok(())
+        })
+        .await
+    }
+
+    /// Takes one song you queued out of the queue: the entry with this `uid`. The
+    /// same song may be queued twice, and only the uid tells the two apart; a device
+    /// that gave no uid ("") loses the first queued entry of that `uri`. No place in
+    /// the queue comes from the page: the entry is looked up in what the device says
+    /// right now.
+    pub async fn queue_remove(&self, uid: &str, uri: &str) -> Result<()> {
+        self.set_queue(|next| {
+            let at = next.iter().position(|t| t.provider == "queue" && t.uri == uri && (uid.is_empty() || t.uid == uid));
+            match at {
+                Some(i) => {
+                    next.remove(i);
+                    Ok(())
+                }
+                None => bail!("that song is not in the queue any more"),
+            }
+        })
         .await
     }
 

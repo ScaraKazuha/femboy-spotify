@@ -146,6 +146,11 @@ fn main_click(e: Event) {
     if !val("data-tab").is_empty() {
         let tab = val("data-tab");
         let customize = st(|s| {
+            // (another tab shows other rows of the list, or none: rows that are no
+            // longer on screen do not stay selected)
+            if s.view.tab != tab {
+                s.view.set_sel(Vec::new());
+            }
             s.view.tab = tab.clone();
             s.view.name == "customize"
         });
@@ -199,10 +204,12 @@ fn main_click(e: Event) {
         }
         return;
     }
-    // like Spotify: one click selects a song, a double click (or its ▶) plays it
+    // like Spotify: one click selects a song, a double click (or its ▶) plays it;
+    // with Ctrl or Shift held the click adds to what is selected
     if has("data-index") {
         if let Some(i) = num(&el, "data-index") {
-            select_row(i);
+            let m: &MouseEvent = e.unchecked_ref();
+            select_row(i, m.ctrl_key(), m.shift_key());
         }
         return;
     }

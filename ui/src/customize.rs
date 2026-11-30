@@ -532,6 +532,14 @@ pub fn click(action: &str, arg: &str, el: &Element) {
         ("fad-opt", key) => crate::fad::flip_option(key, el),
         // the sleep timer's time left, in the player bar
         ("sleep", "menu") => crate::menu::open_sleep_menu(el.clone()),
+        // a song row's own buttons: "quick queue" (the row's number), and on the
+        // queue page the one that takes a queued song out again (the entry's id)
+        ("queue", row) => {
+            if let Ok(i) = row.parse() {
+                app::queue_row(i);
+            }
+        }
+        ("q-remove", uid) => app::queue_remove(uid, el),
         // the Layout tab: the sidebar's buttons...
         ("side-up" | "side-down", id) => {
             crate::pages::move_side(id, action == "side-up");

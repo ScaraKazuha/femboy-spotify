@@ -471,10 +471,17 @@ pub fn open_sleep_menu(btn: Element) {
 /// A song's menu. `index` is its row on screen (-1 for the now-playing song).
 pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<Element>) {
     let Some(t) = t.filter(|t| t.uri.starts_with("spotify:track:")) else { return };
-    let (mine, in_mine, saved) = st(|s| {
+    // the row is one of several selected ones: the menu is about all of them
+    let selected = st(|s| if index >= 0 && s.view.is_selected(index as usize) { s.selected_tracks() } else { Vec::new() });
+    if selected.len() >= 2 {
+        return open_selection_menu(selected, at, index, owner);
+    }
+    let (mine, in_mine, saved, holding) = st(|s| {
         let mine: Vec<_> = s.playlists.iter().filter(|p| p.editable).cloned().collect();
         let in_mine = s.view.kind == "playlist" && mine.iter().any(|p| p.id == s.view.id);
-        (mine, in_mine, s.saved.contains(&t.id))
+        // the playlists that hold the song already
+        let holding = s.in_playlists.get(&t.uri).cloned().unwrap_or_default();
+        (mine, in_mine, s.saved.contains(&t.id), holding)
     });
     let artists = t.artist_list.clone();
     let link = format!("https://open.spotify.com/track/{}", t.id);
@@ -488,7 +495,9 @@ pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<E
             mine.iter()
                 .map(|p| {
                     let (p, t) = (p.clone(), t.clone());
-                    item("", p.name.clone(), move || app::add_to_playlist(p.clone(), t.clone()))
+                    // (ticked: the song is in it. Choosing it again asks first)
+                    let has = holding.contains(&p.id);
+                    with_on(item("", p.name.clone(), move || app::add_to_playlist(p.clone(), t.clone())), has)
                 })
                 .collect()
         }));
@@ -505,6 +514,10 @@ pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<E
             run: Some(Rc::new(move || app::toggle_saved(t.clone(), Some(!saved)))),
             ..Default::default()
         }));
+    }
+    {
+        let t = t.clone();
+        items.push(item("play-next", "Play next", move || app::play_next(vec![t.clone()])));
     }
     {
         let t = t.clone();
@@ -557,6 +570,75 @@ pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<E
     show(items, at, row);
 }
 
+/// "Artist - Title", a line per song.
+fn song_lines(tracks: &[TrackItem]) -> String {
+    tracks.iter().map(|t| if t.artists.is_empty() { format!("{}\n", t.name) } else { format!("{} - {}\n", t.artists, t.name) }).collect()
+}
+
+/// The playlists that can be edited, as the entries of an "Add to playlist"
+/// sub-menu that adds many songs at once (`add` gets the chosen playlist).
+/// `but`: the id of a playlist to leave out (the one the page shows).
+fn playlist_entries(but: String, add: fn(crate::types::Playlist)) -> Vec<Item> {
+    let mine: Vec<_> = st(|s| s.playlists.iter().filter(|p| p.editable && p.id != but).cloned().collect());
+    if mine.is_empty() {
+        return vec![disabled("", "no playlists you can edit yet")];
+    }
+    mine.into_iter().map(|p| item("", p.name.clone(), move || add(p.clone()))).collect()
+}
+
+/// The menu of a row that is one of several selected rows: what can be done with
+/// all of them. The entries take the selected songs from the page when they are
+/// chosen (the menu keeps no copy of them).
+fn open_selection_menu(selected: Vec<TrackItem>, at: At, index: i64, owner: Option<Element>) {
+    let n = selected.len();
+    let (all_saved, bin, shuffle, here) = st(|s| {
+        let all_saved = selected.iter().all(|t| s.saved.contains(&t.id));
+        let here = if s.view.kind == "playlist" { s.view.id.clone() } else { String::new() };
+        (all_saved, crate::ext::is_on(s, "trash-bin"), crate::ext::is_on(s, "shuffle-plus"), here)
+    });
+    drop(selected);
+    // (50 at a time is what the queue takes)
+    let many = n > 50;
+    let mut items = vec![
+        disabled("", format!("{n} songs selected")),
+        Item::Sep,
+        sub("plus", "Add to playlist", move || playlist_entries(here.clone(), |p| on_selection(move |tracks| app::add_many_to_playlist(p.clone(), tracks))())),
+        Item::Entry(Entry {
+            art: if all_saved { "unlike" } else { "add" }.into(),
+            label: if all_saved { "Remove from Liked Songs" } else { "Save to Liked Songs" }.into(),
+            run: Some(Rc::new(on_selection(move |tracks| app::set_saved_many(tracks, !all_saved)))),
+            ..Default::default()
+        }),
+        item("play-next", if many { "Play the first 50 next" } else { "Play next" }, on_selection(app::play_next)),
+        item("queue", if many { "Add the first 50 to queue" } else { "Add to queue" }, on_selection(app::add_all_to_queue)),
+        Item::Sep,
+    ];
+    if bin {
+        items.push(item("trash", "Throw in the bin", on_selection(|tracks| crate::trash::bin_tracks(&tracks))));
+    }
+    if shuffle {
+        let label = if crate::icons::plain() { "Shuffle+ selection" } else { "Shuffle+ selection ✧" };
+        items.push(item("shuffle-true", label, on_selection(|tracks| app::shuffle_plus(tracks, "selection"))));
+    }
+    items.push(item("link", "Copy song list", on_selection(|tracks| copy(song_lines(&tracks), "song list"))));
+    let row = owner.or_else(|| query(&main_el(), &format!(".trow[data-index=\"{index}\"]")));
+    show(items, at, row);
+}
+
+/// A menu entry's action on the songs that are selected when it is chosen. (The
+/// rows may have changed under the open menu, the queue moving on for one: then
+/// the selection is gone, and nothing is done to songs that were not selected.)
+fn on_selection(f: impl Fn(Vec<TrackItem>) + 'static) -> impl Fn() + 'static {
+    move || {
+        let tracks = st(|s| s.selected_tracks());
+        if tracks.is_empty() {
+            toast("the list changed: nothing is selected any more");
+        } else {
+            f(tracks);
+        }
+    }
+}
+
 /// The "•••" of a page: next to a list's or an artist's play button, in the queue and
 /// history headers, next to the search tabs. What it offers depends on the page.
 pub fn open_list_menu(btn: Element) {
@@ -583,6 +665,27 @@ pub fn open_list_menu(btn: Element) {
     if v.name == "queue" {
         items.push(if queued { item("clear-queue", "Clear queue", app::clear_queue) } else { disabled("clear-queue", "Clear queue") });
     }
+    // what can be done with the page's songs as a list. (The entries take the songs
+    // from the page when they are chosen: the menu keeps no copy.)
+    if v.tracks.as_ref().is_some_and(|t| !t.is_empty()) {
+        let here = if v.kind == "playlist" { v.id.clone() } else { String::new() };
+        items.push(sub("plus", "Add all to playlist…", move || playlist_entries(here.clone(), app::add_page_to_playlist)));
+        // a page that is not a playlist as it stands (an album, a song radio, the
+        // queue, search results, an artist's songs) and a list that is sorted or
+        // searched can be kept as a new playlist
+        let saveable = match v.name.as_str() {
+            "list" => !matches!(v.kind.as_str(), "liked" | "playlist") || crate::views::is_reordered(&v),
+            "queue" | "search" | "artist" => true,
+            _ => false,
+        };
+        if saveable {
+            items.push(with_tip(item("create", "Save as playlist", app::save_as_playlist), "a new playlist with the songs this page shows, in this order"));
+        }
+        items.push(item("link", "Copy song list", || {
+            let lines = st(|s| song_lines(s.view_list()));
+            copy(lines, "song list");
+        }));
+    }
     if v.name == "artist" && !v.uri.is_empty() {
         let uri = v.uri.clone();
         let link = open_link(&v.uri);
@@ -597,6 +700,16 @@ pub fn open_list_menu(btn: Element) {
         // Spotify's shelves can be pinned (and one that is pinned can always be let go)
         let pinned = crate::pages::side_pins().contains(&v.id);
         let can_pin = pinned || playlist.is_some() || on_shelf;
+        items.push(Item::Sep);
+        {
+            let (id, name) = (v.id.clone(), v.title.clone());
+            items.push(item("copy-playlist", "Make a copy", move || app::copy_playlist(id.clone(), name.clone())));
+        }
+        // (only a playlist that can be edited: the others are not ours to change)
+        if playlist.as_ref().is_some_and(|p| p.editable) {
+            let (id, name) = (v.id.clone(), v.title.clone());
+            items.push(item("clear-queue", "Remove duplicates", move || app::remove_duplicates(id.clone(), name.clone())));
+        }
         match playlist {
             Some(p) if p.owner == "you" => {
                 let p2 = p.clone();
@@ -645,17 +758,26 @@ pub fn open_list_menu(btn: Element) {
 }
 
 pub fn open_sort_menu(btn: Element) {
-    let cur = st(|s| if s.view.sort_key.is_empty() { "custom".to_string() } else { s.view.sort_key.clone() });
+    let (cur, arrow) = st(|s| (if s.view.sort_key.is_empty() { "custom".to_string() } else { s.view.sort_key.clone() }, crate::views::sort_arrow(&s.view)));
     let items = SORTS
         .iter()
         .map(|(k, label)| {
             let k = k.to_string();
-            // the order in use is ticked, like the theme in its menu
+            // the order in use is ticked, like the theme in its menu, and says which
+            // way it runs: choosing it again turns it round
             let on = cur == k;
-            let entry = item("", *label, move || {
-                st(|s| s.view.sort_key = k.clone());
+            let turns = on && k != "custom";
+            let text = if on && !arrow.is_empty() { format!("{label} {arrow}") } else { label.to_string() };
+            let entry = item("", text, move || {
+                st(|s| {
+                    let v = &mut s.view;
+                    let again = k != "custom" && v.sort_key == k;
+                    v.sort_desc = again && !v.sort_desc;
+                    v.sort_key = k.clone();
+                });
                 app::render();
             });
+            let entry = if turns { with_tip(entry, "choose it again to turn the order round") } else { entry };
             with_on(entry, on)
         })
         .collect();

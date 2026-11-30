@@ -36,6 +36,8 @@ pub struct View {
     pub loading: bool,
     pub filter_text: String,
     pub sort_key: String,
+    /// the sort order was chosen a second time: it runs the other way round
+    pub sort_desc: bool,
     // search
     pub q: String,
     pub tab: String,
@@ -47,10 +49,15 @@ pub struct View {
     // recent
     pub cards: Option<Vec<Card>>,
     pub error: Option<String>,
-    // long lists: rows drawn (first, end), measured row height, the selected row
+    // long lists: rows drawn (first, end), measured row height
     pub win: (usize, usize),
     pub row_h: f64,
-    pub selected: Option<usize>,
+    /// the selected rows (their data-index), in rising order
+    pub sel: Vec<usize>,
+    /// the row a Shift+click selects from (the one that was clicked last without Shift)
+    pub sel_anchor: Option<usize>,
+    /// the songs those rows showed when they were selected, in the same order (see `fit_sel`)
+    pub sel_uris: Vec<String>,
     /// how far the page was scrolled when it was left, to land there again on back / forward
     pub scroll: f64,
 }
@@ -80,21 +87,64 @@ impl View {
             loading: self.loading,
             filter_text: self.filter_text.clone(),
             sort_key: self.sort_key.clone(),
+            sort_desc: self.sort_desc,
             q: self.q.clone(),
             tab: self.tab.clone(),
             error: self.error.clone(),
             win: self.win,
             row_h: self.row_h,
-            selected: self.selected,
             scroll: self.scroll,
             // left out:
             shown: None,
+            // (the selection too: it is by row number, and the rows are not in the copy)
+            sel: Vec::new(),
+            sel_anchor: None,
+            sel_uris: Vec::new(),
             results: None,
             top: Vec::new(),
             albums: Vec::new(),
             singles: Vec::new(),
             cards: None,
         }
+    }
+
+    /// The songs behind the rows on screen (the same as `State::view_list`).
+    pub fn list(&self) -> &[TrackItem] {
+        self.shown.as_deref().or(self.tracks.as_deref()).unwrap_or(&[])
+    }
+
+    /// Selects exactly these rows (`rows` in rising order, each one once).
+    pub fn set_sel(&mut self, rows: Vec<usize>) {
+        let list = self.shown.as_deref().or(self.tracks.as_deref()).unwrap_or(&[]);
+        // (a row that is not there cannot be selected)
+        let rows: Vec<usize> = rows.into_iter().filter(|i| *i < list.len()).collect();
+        self.sel_uris = rows.iter().map(|i| list[*i].uri.clone()).collect();
+        self.sel = rows;
+        if self.sel.is_empty() {
+            self.sel_anchor = None;
+        }
+    }
+
+    /// The selection is kept by row number, and the rows can change under it: the
+    /// list is sorted or searched, a song is added or removed, the queue moves on.
+    /// It is let go unless every selected row still shows the song it was selected
+    /// for. Called whenever the rows are worked out again and before the selection
+    /// is used, so nothing is ever done to a song that was not selected.
+    pub fn fit_sel(&mut self) {
+        if self.sel.is_empty() && self.sel_anchor.is_none() {
+            return;
+        }
+        let list = self.shown.as_deref().or(self.tracks.as_deref()).unwrap_or(&[]);
+        let fits = self.sel.len() == self.sel_uris.len() && self.sel.iter().zip(&self.sel_uris).all(|(i, uri)| list.get(*i).is_some_and(|t| t.uri == *uri));
+        if !fits {
+            self.sel.clear();
+            self.sel_uris.clear();
+            self.sel_anchor = None;
+        }
+    }
+
+    pub fn is_selected(&self, row: usize) -> bool {
+        self.sel.binary_search(&row).is_ok()
     }
 }
 
@@ -274,6 +324,9 @@ pub struct State {
     pub active_device: Option<String>,
     pub active_device_name: Option<String>,
     pub queue_uris: Vec<String>,
+    /// the device's id for each queued song, in the same order ("" for none): what
+    /// tells two copies of a queued song apart when one of them is removed
+    pub queue_uids: Vec<String>,
     pub next_uris: Vec<String>,
     pub queue_key: String,
     pub player_ready: bool,
@@ -341,6 +394,10 @@ pub struct State {
     pub win_mode: String,
     /// the song that comes next, as the "next up" blocks last looked it up ("": none)
     pub next_up: String,
+    /// which of the playlists you can edit hold a song (song uri -> playlist ids),
+    /// from the app's index: "Add to playlist" ticks them and asks before a song
+    /// goes into one twice
+    pub in_playlists: HashMap<String, Vec<String>>,
 }
 
 impl State {
@@ -382,6 +439,7 @@ impl State {
             active_device: None,
             active_device_name: None,
             queue_uris: vec![],
+            queue_uids: vec![],
             next_uris: vec![],
             queue_key: String::new(),
             player_ready: false,
@@ -420,6 +478,7 @@ impl State {
             fad: crate::fad::FadCfg::load(),
             win_mode: "normal".into(),
             next_up: String::new(),
+            in_playlists: HashMap::new(),
         }
     }
 
@@ -431,7 +490,15 @@ impl State {
 
     /// The tracks behind the rows on screen, to look at (no copy is made).
     pub fn view_list(&self) -> &[TrackItem] {
-        self.view.shown.as_deref().or(self.view.tracks.as_deref()).unwrap_or(&[])
+        self.view.list()
+    }
+
+    /// The songs of the selected rows, top to bottom (a selection that no longer
+    /// fits the rows is let go first: see `View::fit_sel`).
+    pub fn selected_tracks(&mut self) -> Vec<TrackItem> {
+        self.view.fit_sel();
+        let list = self.view.list();
+        self.view.sel.iter().filter_map(|i| list.get(*i).cloned()).collect()
     }
 
     /// A copy of them, for what keeps the list (the play queue).
@@ -449,7 +516,9 @@ impl State {
         // the page yet would be copied in and thrown away at once, and the two
         // together would be the most memory the cache ever takes)
         self.trim_cache(list.len());
-        for t in list {
+        // (a stand-in row, "...", is not what is known of a song: kept here, the
+        // song would never be looked up)
+        for t in list.iter().filter(|t| !t.is_unknown()) {
             self.cache.insert(t.uri.clone(), t.clone());
         }
     }
@@ -563,6 +632,42 @@ mod tests {
 
     fn ids(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn songs(names: &[&str]) -> Vec<TrackItem> {
+        names.iter().map(|n| item(Track { uri: format!("spotify:track:{n}"), ..Default::default() })).collect()
+    }
+
+    #[test]
+    fn a_stand_in_row_is_never_kept_as_what_is_known_of_a_song() {
+        // (what `State::cache_tracks` leaves out; a real song may be called "...": it
+        // has artists)
+        let real = item(Track { uri: "spotify:track:a".into(), name: "...".into(), artists: "someone".into(), ..Default::default() });
+        let stand_in = Track::unknown("spotify:track:b");
+        assert!(stand_in.is_unknown() && !real.is_unknown());
+        assert_eq!((stand_in.id.as_str(), stand_in.uri.as_str()), ("b", "spotify:track:b"));
+    }
+
+    #[test]
+    fn a_selection_lasts_only_while_its_rows_show_the_same_songs() {
+        let mut v = View::new("list");
+        v.shown = Some(songs(&["a", "b", "a", "c"]));
+        // (rows that are not there are not selected; the same song twice is two rows)
+        v.set_sel(vec![0, 2, 9]);
+        assert_eq!(v.sel, [0, 2]);
+        assert!(v.is_selected(2) && !v.is_selected(1));
+        v.fit_sel();
+        assert_eq!(v.sel, [0, 2]);
+        // the list is sorted: row 2 shows another song now, and nothing stays selected
+        v.shown = Some(songs(&["a", "a", "b", "c"]));
+        v.sel_anchor = Some(2);
+        v.fit_sel();
+        assert!(v.sel.is_empty() && v.sel_uris.is_empty() && v.sel_anchor.is_none());
+        // a list that got shorter than a selected row
+        v.set_sel(vec![3]);
+        v.shown = Some(songs(&["a"]));
+        v.fit_sel();
+        assert!(v.sel.is_empty());
     }
 
     #[test]

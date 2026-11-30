@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use femboy_spotify::{
@@ -26,6 +27,20 @@ struct Core {
     api: Api,
     remote: Remote,
     session: Session,
+    /// which songs each playlist you can edit holds (playlist id -> song uris): made
+    /// new every time the playlists are listed and kept right by the commands that
+    /// change a playlist. The page asks for it to mark "already in this playlist".
+    playlist_uris: std::sync::Mutex<HashMap<String, Vec<String>>>,
+}
+
+impl Core {
+    /// A playlist was changed: the same change is made to what the index says it
+    /// holds (a playlist the index does not keep is left alone).
+    fn patch_index(&self, playlist: &str, f: impl FnOnce(&mut Vec<String>)) {
+        if let Some(uris) = self.playlist_uris.lock().unwrap().get_mut(playlist) {
+            f(uris);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -107,6 +122,7 @@ impl AppState {
             api: Api::new(&login),
             remote,
             session: login.session,
+            playlist_uris: Default::default(),
         }));
         Ok(())
     }
@@ -206,7 +222,17 @@ async fn liked(state: State<'_, AppState>) -> CmdResult<Vec<Track>> {
 
 #[tauri::command]
 async fn playlists(state: State<'_, AppState>) -> CmdResult<Vec<Playlist>> {
-    state.core().await?.api.playlists().await.map_err(err)
+    let core = state.core().await?;
+    let (list, index) = core.api.playlists_full().await.map_err(err)?;
+    *core.playlist_uris.lock().unwrap() = index;
+    Ok(list)
+}
+
+/// Which songs each playlist you can edit holds, as of the last `playlists` call
+/// and the changes made here since.
+#[tauri::command]
+async fn playlist_index(state: State<'_, AppState>) -> CmdResult<HashMap<String, Vec<String>>> {
+    Ok(state.core().await?.playlist_uris.lock().unwrap().clone())
 }
 
 #[tauri::command]
@@ -259,12 +285,64 @@ async fn song_radio(state: State<'_, AppState>, id: String) -> CmdResult<Vec<Tra
 
 #[tauri::command]
 async fn playlist_add(state: State<'_, AppState>, playlist: String, uri: String) -> CmdResult<()> {
-    state.core().await?.api.playlist_add(&playlist, &uri).await.map_err(err)
+    let core = state.core().await?;
+    core.api.playlist_add(&playlist, &uri).await.map_err(err)?;
+    core.patch_index(&playlist, |uris| uris.push(uri));
+    Ok(())
+}
+
+/// The most songs one call adds to a playlist (the page's lists stop there too).
+const ADD_MANY_MAX: usize = 2000;
+
+/// Adds songs to the end of a playlist, in the given order.
+#[tauri::command]
+async fn playlist_add_many(state: State<'_, AppState>, playlist: String, uris: Vec<String>) -> CmdResult<()> {
+    let uris: Vec<String> = uris.into_iter().filter(|u| u.starts_with("spotify:track:")).take(ADD_MANY_MAX).collect();
+    if uris.is_empty() {
+        return Err("no songs to add".into());
+    }
+    let core = state.core().await?;
+    core.api.playlist_add_many(&playlist, &uris).await.map_err(err)?;
+    core.patch_index(&playlist, |list| list.extend(uris));
+    Ok(())
 }
 
 #[tauri::command]
 async fn playlist_remove(state: State<'_, AppState>, playlist: String, uri: String) -> CmdResult<()> {
-    state.core().await?.api.playlist_remove(&playlist, &uri).await.map_err(err)
+    let core = state.core().await?;
+    core.api.playlist_remove(&playlist, &uri).await.map_err(err)?;
+    core.patch_index(&playlist, |uris| uris.retain(|u| *u != uri));
+    Ok(())
+}
+
+/// How many songs of a playlist are in it more than once (counted on the playlist
+/// as Spotify keeps it: the page's list shows every song once).
+#[tauri::command]
+async fn playlist_duplicates(state: State<'_, AppState>, playlist: String) -> CmdResult<usize> {
+    state.core().await?.api.playlist_duplicates(&playlist).await.map_err(err)
+}
+
+/// Removes the later copies of every song from a playlist. It takes the playlist's
+/// id and nothing else: which entries go is worked out here. Returns how many went.
+#[tauri::command]
+async fn playlist_dedupe(state: State<'_, AppState>, playlist: String) -> CmdResult<usize> {
+    let core = state.core().await?;
+    let removed = core.api.playlist_dedupe(&playlist).await.map_err(err)?;
+    core.patch_index(&playlist, |uris| {
+        let mut seen = std::collections::HashSet::new();
+        uris.retain(|u| seen.insert(u.clone()));
+    });
+    Ok(removed)
+}
+
+/// Makes a new playlist `name` with everything `playlist` holds. Returns its id.
+#[tauri::command]
+async fn playlist_copy(state: State<'_, AppState>, playlist: String, name: String) -> CmdResult<String> {
+    let core = state.core().await?;
+    let (id, uris) = core.api.playlist_copy(&playlist, name.trim()).await.map_err(err)?;
+    let songs = uris.into_iter().filter(|u| u.starts_with("spotify:track:")).collect();
+    core.playlist_uris.lock().unwrap().insert(id.clone(), songs);
+    Ok(id)
 }
 
 /// Where you listened lately, from Spotify (playlists, albums, artists).
@@ -309,7 +387,11 @@ async fn set_followed(state: State<'_, AppState>, uri: String, on: bool) -> CmdR
 
 #[tauri::command]
 async fn playlist_create(state: State<'_, AppState>, name: String) -> CmdResult<String> {
-    state.core().await?.api.playlist_create(name.trim()).await.map_err(err)
+    let core = state.core().await?;
+    let id = core.api.playlist_create(name.trim()).await.map_err(err)?;
+    // (a new playlist is yours and empty: the index knows it from the start)
+    core.playlist_uris.lock().unwrap().insert(id.clone(), Vec::new());
+    Ok(id)
 }
 
 #[tauri::command]
@@ -319,7 +401,10 @@ async fn playlist_rename(state: State<'_, AppState>, playlist: String, name: Str
 
 #[tauri::command]
 async fn playlist_unfollow(state: State<'_, AppState>, playlist: String) -> CmdResult<()> {
-    state.core().await?.api.playlist_unfollow(&playlist).await.map_err(err)
+    let core = state.core().await?;
+    core.api.playlist_unfollow(&playlist).await.map_err(err)?;
+    core.playlist_uris.lock().unwrap().remove(&playlist);
+    Ok(())
 }
 
 #[tauri::command]
@@ -370,6 +455,24 @@ async fn clear_queue(state: State<'_, AppState>) -> CmdResult<()> {
 #[tauri::command]
 async fn add_to_queue(state: State<'_, AppState>, uri: String) -> CmdResult<()> {
     state.core().await?.remote.add_to_queue(&uri).await.map_err(err)
+}
+
+/// The most songs "play next" puts in front of the queue at once.
+const PLAY_NEXT_MAX: usize = 50;
+
+/// Puts songs at the front of the queue, in the given order: the first of them
+/// plays right after the current song.
+#[tauri::command]
+async fn play_next(state: State<'_, AppState>, uris: Vec<String>) -> CmdResult<()> {
+    let uris: Vec<String> = uris.into_iter().filter(|u| u.starts_with("spotify:track:")).take(PLAY_NEXT_MAX).collect();
+    state.core().await?.remote.play_next(&uris).await.map_err(err)
+}
+
+/// Takes one queued song out of the queue: the entry the device knows by `uid`
+/// (see `Remote::queue_remove`). The page sends no place in the queue.
+#[tauri::command]
+async fn queue_remove(state: State<'_, AppState>, uid: String, uri: String) -> CmdResult<()> {
+    state.core().await?.remote.queue_remove(&uid, &uri).await.map_err(err)
 }
 
 #[tauri::command]
@@ -1418,6 +1521,7 @@ fn main() {
             me,
             liked,
             playlists,
+            playlist_index,
             playlist_tracks,
             search,
             track_info,
@@ -1427,8 +1531,14 @@ fn main() {
             album_page,
             song_radio,
             playlist_add,
+            playlist_add_many,
             playlist_remove,
+            playlist_duplicates,
+            playlist_dedupe,
+            playlist_copy,
             add_to_queue,
+            play_next,
+            queue_remove,
             recent_spotify,
             card_info,
             search_all,

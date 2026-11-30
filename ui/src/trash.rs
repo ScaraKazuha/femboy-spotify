@@ -174,6 +174,37 @@ fn toggle_track(t: &Track) {
     changed();
 }
 
+/// Throws many songs in the bin at once (a selection's menu). The ones that are in
+/// it already stay; the bin takes songs until it is full.
+pub fn bin_tracks(tracks: &[Track]) {
+    let (added, full) = st(|s| {
+        let mut added = 0;
+        for t in tracks.iter().filter(|t| t.uri.starts_with("spotify:track:")) {
+            if s.trash_tracks.contains(&t.uri) {
+                continue;
+            }
+            if s.trash_tracks.len() >= MAX_BINNED {
+                return (added, true);
+            }
+            s.trash_tracks.insert(t.uri.clone());
+            // (the Trash page shows its name from here)
+            if !s.cache.contains_key(&t.uri) {
+                s.cache_tracks(std::slice::from_ref(t));
+            }
+            added += 1;
+        }
+        (added, false)
+    });
+    match (added, full) {
+        (0, true) => return toast("the bin is full: take something out first~"),
+        (0, false) => return toast("they are all in the bin already"),
+        (n, true) => toast(format!("{n} songs are in the bin now, then it was full")),
+        (1, false) => toast("1 song is in the bin: it will be skipped"),
+        (n, false) => toast(format!("{n} songs are in the bin: they will be skipped")),
+    }
+    changed();
+}
+
 fn toggle_artist(uri: &str, name: &str) {
     if !uri.starts_with("spotify:artist:") {
         return;

@@ -75,15 +75,26 @@ fn seed_lists() -> Vec<(Value, Vec<String>)> {
         .iter()
         .enumerate()
         .map(|(i, name)| {
+            // the first eight are Spotify's mixes; the rest are the user's own, which
+            // can be edited (songs added and removed, duplicates taken out)
+            let own = i >= OWN_FROM;
             let mut uris = all.clone();
-            if i == 2 {
-                // one playlist holds a song twice (the listing shows it once, like Spotify's does)
-                uris.push(all[1].clone());
+            match i {
+                // one of the user's playlists holds a song twice (the listing shows
+                // it once, like Spotify's does)
+                OWN_FROM => uris.push(all[1].clone()),
+                // and two of them hold only some of the songs
+                12 => uris.truncate(5),
+                13 => uris.truncate(3),
+                _ => {}
             }
-            (json!({ "id": format!("pl{i}"), "name": name, "owner": "cutie", "image": cover(i, "") }), uris)
+            (json!({ "id": format!("pl{i}"), "name": name, "owner": "cutie", "image": cover(i, ""), "editable": own }), uris)
         })
         .collect()
 }
+
+/// The first of the demo's playlists that is the user's own.
+const OWN_FROM: usize = 8;
 
 fn with_lists<R>(f: impl FnOnce(&mut Vec<(Value, Vec<String>)>) -> R) -> R {
     LISTS.with(|l| f(&mut l.borrow_mut()))
@@ -116,6 +127,32 @@ fn playlist_tracks(id: &str) -> Value {
     let Some(uris) = with_lists(|l| l.iter().find(|(p, _)| p["id"] == id).map(|(_, u)| u.clone())) else { return tracks() };
     let mut all = track_list();
     uris.iter().filter_map(|u| all.iter().position(|t| t["uri"] == u.as_str()).map(|i| all.remove(i))).collect()
+}
+
+/// Everything the playlist `id` holds, copies included (every song for an id the
+/// demo does not keep).
+fn list_uris(id: &str) -> Vec<String> {
+    with_lists(|l| l.iter().find(|(p, _)| p["id"] == id).map(|(_, u)| u.clone()))
+        .unwrap_or_else(|| track_list().iter().filter_map(|t| t["uri"].as_str().map(String::from)).collect())
+}
+
+/// The places of the songs that are a later copy of one before them (what the
+/// app's side works out on the real playlist).
+fn later_copies(uris: &[String]) -> Vec<usize> {
+    let mut seen = std::collections::HashSet::new();
+    uris.iter().enumerate().filter(|(_, u)| !seen.insert(u.as_str())).map(|(n, _)| n).collect()
+}
+
+/// Makes a new playlist of the user's own, first in the library, and returns its id.
+fn new_list(name: &str, uris: Vec<String>) -> String {
+    let n = NEW_LISTS.with(|c| c.replace(c.get() + 1)) + 1;
+    let id = format!("new{n}");
+    with_lists(|l| l.insert(0, (json!({ "id": id, "name": name, "owner": "you", "editable": true }), uris)));
+    id
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
 }
 
 /// How many songs the demo has: its eight, or the number in `?songs=`.
@@ -235,8 +272,11 @@ struct Remote {
     /// the list that plays, and where in it we are (-1: before its first song)
     uris: Vec<String>,
     index: i64,
-    /// songs put in the queue by hand: they play before the rest of the list
-    queue: Vec<String>,
+    /// songs put in the queue by hand: they play before the rest of the list. Each
+    /// has a made-up id of its own (id, uri), as a real device gives them
+    queue: Vec<(String, String)>,
+    /// how many ids were made up so far
+    queued: u32,
     uri: Option<String>,
     context: String,
     playing: bool,
@@ -285,7 +325,9 @@ fn state() -> Value {
         let dur = track_list().into_iter().find(|t| Some(t["uri"].as_str().unwrap_or("")) == r.uri.as_deref()).map(|t| t["duration_ms"].clone()).unwrap_or(json!(0));
         // what comes next: the queue, then the rest of the list
         let rest = r.uris.iter().skip((r.index + 1).max(0) as usize);
-        let next: Vec<&String> = r.queue.iter().chain(rest).take(50).collect();
+        let queue: Vec<&String> = r.queue.iter().map(|q| &q.1).collect();
+        let uids: Vec<&String> = r.queue.iter().map(|q| &q.0).collect();
+        let next: Vec<&String> = queue.iter().copied().chain(rest).take(50).collect();
         json!({
             "devices": devs, "active_device": r.active, "active_device_name": dev_name,
             "track_uri": if r.active.is_some() { json!(r.uri) } else { Value::Null },
@@ -293,7 +335,7 @@ fn state() -> Value {
             "position_ms": pos(&r).round(), "duration_ms": dur,
             "shuffle": r.shuffle, "repeat_context": r.repeat_context, "repeat_track": r.repeat_track,
             "volume": if r.active.is_some() { json!(r.volume) } else { Value::Null },
-            "queue_uris": r.queue, "next_uris": next,
+            "queue_uris": queue, "queue_uids": uids, "next_uris": next,
         })
     })
 }
@@ -304,6 +346,14 @@ fn emit_state() {
 
 fn with_remote<R>(f: impl FnOnce(&mut Remote) -> R) -> R {
     REMOTE.with(|r| f(&mut r.borrow_mut()))
+}
+
+impl Remote {
+    /// A queue entry for `uri`, with an id no other entry has.
+    fn queued(&mut self, uri: String) -> (String, String) {
+        self.queued += 1;
+        (format!("q{}", self.queued), uri)
+    }
 }
 
 pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
@@ -320,11 +370,29 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
         "playlists" => playlists(),
         "liked" | "recent" => tracks(),
         "playlist_tracks" => playlist_tracks(&s("id")),
-        "playlist_create" => {
-            let n = NEW_LISTS.with(|c| c.replace(c.get() + 1)) + 1;
-            let id = format!("new{n}");
-            with_lists(|l| l.insert(0, (json!({ "id": id, "name": s("name"), "owner": "you", "editable": true }), vec![])));
-            json!(id)
+        "playlist_create" => json!(new_list(&s("name"), vec![])),
+        // a copy holds everything the playlist does, the repeated song twice too
+        "playlist_copy" => json!(new_list(&s("name"), list_uris(&s("playlist")))),
+        // which songs the playlists that can be edited hold
+        "playlist_index" => with_lists(|l| {
+            let own = l.iter().filter(|(p, _)| p["editable"] == true);
+            Value::Object(own.map(|(p, uris)| (p["id"].as_str().unwrap_or("").to_string(), json!(uris))).collect())
+        }),
+        "playlist_add_many" => {
+            edit_list(&s("playlist"), |_, uris| uris.extend(strings(&a["uris"])));
+            Value::Null
+        }
+        "playlist_duplicates" => json!(later_copies(&list_uris(&s("playlist"))).len()),
+        // (like the app's side: only the playlist's id comes from the page)
+        "playlist_dedupe" => {
+            let mut removed = 0;
+            edit_list(&s("playlist"), |_, uris| {
+                for n in later_copies(uris).into_iter().rev() {
+                    uris.remove(n);
+                    removed += 1;
+                }
+            });
+            json!(removed)
         }
         "playlist_rename" => {
             edit_list(&s("playlist"), |p, _| p["name"] = json!(s("name")));
@@ -371,12 +439,41 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
         "add_to_queue" => {
             let ok = with_remote(|r| {
                 if r.active.is_some() {
-                    r.queue.push(s("uri"));
+                    let entry = r.queued(s("uri"));
+                    r.queue.push(entry);
                 }
                 r.active.is_some()
             });
             if !ok {
                 return Err(crate::app::NO_DEVICE.into());
+            }
+            emit_state();
+            Value::Null
+        }
+        // in front of everything queued before, in the given order
+        "play_next" => {
+            let ok = with_remote(|r| {
+                if r.active.is_some() {
+                    let entries: Vec<(String, String)> = strings(&a["uris"]).into_iter().map(|u| r.queued(u)).collect();
+                    r.queue.splice(0..0, entries);
+                }
+                r.active.is_some()
+            });
+            if !ok {
+                return Err(crate::app::NO_DEVICE.into());
+            }
+            emit_state();
+            Value::Null
+        }
+        // the entry with that id (without one: the first entry of that song)
+        "queue_remove" => {
+            let (uid, uri) = (s("uid"), s("uri"));
+            let found = with_remote(|r| {
+                let at = r.queue.iter().position(|q| q.1 == uri && (uid.is_empty() || q.0 == uid))?;
+                Some(r.queue.remove(at))
+            });
+            if found.is_none() {
+                return Err("that song is not in the queue any more".into());
             }
             emit_state();
             Value::Null
@@ -496,7 +593,7 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
                     "resume" => r.playing = true,
                     // queued songs go first; the list keeps its place meanwhile
                     "skip_next" if !r.queue.is_empty() => {
-                        r.uri = Some(r.queue.remove(0));
+                        r.uri = Some(r.queue.remove(0).1);
                         r.pos = 0.0;
                     }
                     "skip_next" | "skip_prev" if !r.uris.is_empty() => {

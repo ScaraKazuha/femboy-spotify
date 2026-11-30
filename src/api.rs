@@ -31,6 +31,8 @@ use crate::auth::Login;
 const MAX_ITEMS: usize = 2000;
 /// Tracks per extended-metadata request.
 const BATCH: usize = 100;
+/// Items per "add" change sent to a playlist.
+const ADD_CHUNK: usize = 200;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Track {
@@ -592,7 +594,7 @@ impl Api {
     async fn rootlist_change(&self, op: Op) -> Result<()> {
         let revision = self.rootlist_raw().await?.revision().to_vec();
         let user = self.session.username();
-        self.send_changes(&format!("/playlist/v2/user/{user}/rootlist/changes"), revision, op).await
+        self.send_changes(&format!("/playlist/v2/user/{user}/rootlist/changes"), revision, vec![op]).await
     }
 
     fn change_info(&self) -> ChangeInfo {
@@ -603,12 +605,14 @@ impl Api {
         ChangeInfo { user: Some(self.session.username()), timestamp: Some(now_ms), ..Default::default() }
     }
 
-    async fn send_changes(&self, endpoint: &str, revision: Vec<u8>, op: Op) -> Result<()> {
+    /// Sends `ops` as ONE change (one Delta) against `revision`: Spotify takes all of
+    /// them or none, and each one is applied to what the ones before it left.
+    async fn send_changes(&self, endpoint: &str, revision: Vec<u8>, ops: Vec<Op>) -> Result<()> {
         let changes = ListChanges {
             base_revision: Some(revision.clone()),
             deltas: vec![Delta {
                 base_version: Some(revision),
-                ops: vec![op],
+                ops,
                 info: MessageField::some(self.change_info()),
                 ..Default::default()
             }],
@@ -635,6 +639,15 @@ impl Api {
     }
 
     pub async fn playlists(&self) -> Result<Vec<Playlist>> {
+        Ok(self.playlists_full().await?.0)
+    }
+
+    /// The playlists of the library and, for the ones that can be edited, the uris of
+    /// their songs (playlist id -> song uris, copies included). Every playlist is
+    /// downloaded for the list anyway, so the index costs no request. Followed mixes
+    /// and other people's lists are left out of it: it is there to say which of YOUR
+    /// playlists a song is in already.
+    pub async fn playlists_full(&self) -> Result<(Vec<Playlist>, HashMap<String, Vec<String>>)> {
         let bytes = self
             .session
             .spclient()
@@ -666,6 +679,7 @@ impl Api {
         // playlists without their own picture get the cover of their first track
         let mut need_cover = Vec::new();
         let mut out = Vec::new();
+        let mut index = HashMap::new();
         for (id, raw) in raws {
             let Ok(pl) = raw else { continue };
             // empty Spotify pseudo-playlists (the "DJ" entry) are hidden; your own
@@ -681,6 +695,11 @@ impl Api {
                 }
             }
             let owner = pl.owner_username();
+            let editable = owner == me || pl.capabilities.can_edit_items();
+            if editable {
+                let songs: Vec<String> = item_uris(&pl).into_iter().filter(|u| u.starts_with("spotify:track:")).collect();
+                index.insert(id.clone(), songs);
+            }
             out.push((
                 pl.contents
                     .items
@@ -699,7 +718,7 @@ impl Api {
                     },
                     total: pl.length().max(0) as u64,
                     image,
-                    editable: owner == me || pl.capabilities.can_edit_items(),
+                    editable,
                 },
             ));
         }
@@ -710,7 +729,7 @@ impl Api {
             .into_iter()
             .map(|t| (t.uri, t.image))
             .collect();
-        Ok(out
+        let list = out
             .into_iter()
             .map(|(first, mut p)| {
                 if p.image.is_none() {
@@ -718,7 +737,8 @@ impl Api {
                 }
                 p
             })
-            .collect())
+            .collect();
+        Ok((list, index))
     }
 
     pub async fn playlist_tracks(&self, id: &str) -> Result<Vec<Track>> {
@@ -866,7 +886,75 @@ impl Api {
     /// Sends one change to a playlist, based on its current revision (like the official app).
     async fn playlist_change(&self, playlist_id: &str, op: Op) -> Result<()> {
         let revision = self.playlist_raw(playlist_id).await?.revision().to_vec();
-        self.send_changes(&format!("/playlist/v2/playlist/{playlist_id}/changes"), revision, op).await
+        self.send_changes(&format!("/playlist/v2/playlist/{playlist_id}/changes"), revision, vec![op]).await
+    }
+
+    /// Adds many items to the end of a playlist, in the given order: 200 per change.
+    pub async fn playlist_add_many(&self, playlist_id: &str, uris: &[String]) -> Result<()> {
+        for chunk in uris.chunks(ADD_CHUNK) {
+            let op = Op {
+                kind: Some(EnumOrUnknown::new(op::Kind::ADD)),
+                add: MessageField::some(Add {
+                    items: chunk.iter().map(|u| Item { uri: Some(u.clone()), ..Default::default() }).collect(),
+                    add_last: Some(true),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            self.playlist_change(playlist_id, op).await?;
+        }
+        Ok(())
+    }
+
+    /// How many items of a playlist are a second (third...) copy of one before them.
+    /// Counted on the playlist as Spotify keeps it: the page never sees the copies
+    /// (`tracks` gives every song once).
+    pub async fn playlist_duplicates(&self, playlist_id: &str) -> Result<usize> {
+        let pl = self.playlist_raw(playlist_id).await?;
+        Ok(later_copies(&item_uris(&pl)).len())
+    }
+
+    /// Takes the later copies out of a playlist; the first one of every song stays
+    /// where it is. The places are worked out here, on the playlist as it is right
+    /// now, and all removals go in one change against that revision (from the last
+    /// place up, so the places before it stay right). Returns how many were removed.
+    pub async fn playlist_dedupe(&self, playlist_id: &str) -> Result<usize> {
+        let pl = self.playlist_raw(playlist_id).await?;
+        let uris = item_uris(&pl);
+        let places = later_copies(&uris);
+        if places.is_empty() {
+            return Ok(0);
+        }
+        let ops: Vec<Op> = places
+            .iter()
+            .rev()
+            .map(|&n| Op {
+                kind: Some(EnumOrUnknown::new(op::Kind::REM)),
+                rem: MessageField::some(Rem {
+                    from_index: Some(n as i32),
+                    length: Some(1),
+                    items: vec![Item { uri: Some(uris[n].clone()), ..Default::default() }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .collect();
+        let revision = pl.revision().to_vec();
+        self.send_changes(&format!("/playlist/v2/playlist/{playlist_id}/changes"), revision, ops).await?;
+        Ok(places.len())
+    }
+
+    /// Makes a new playlist `name` with everything the playlist `src_id` holds, in
+    /// its order (copies of a song are kept, and so is what is not a song). Returns
+    /// the new playlist's id and the uris it was given.
+    pub async fn playlist_copy(&self, src_id: &str, name: &str) -> Result<(String, Vec<String>)> {
+        // (the source is read first: one that cannot be read leaves no empty copy behind)
+        let uris = item_uris(&self.playlist_raw(src_id).await?);
+        let id = self.playlist_create(name).await?;
+        self.playlist_add_many(&id, &uris)
+            .await
+            .context("the new playlist was made, but not all songs got into it")?;
+        Ok((id, uris))
     }
 
     /// Adds a track to Liked Songs.
@@ -909,6 +997,17 @@ impl Api {
             Err(_) => Ok(None), // most often: no lyrics for this track
         }
     }
+}
+
+/// The uris of a playlist's items, in its order.
+fn item_uris(pl: &SelectedListContent) -> Vec<String> {
+    pl.contents.items.iter().map(|i| i.uri().to_string()).collect()
+}
+
+/// The places of the items that are a later copy of one before them.
+pub fn later_copies(uris: &[String]) -> Vec<usize> {
+    let mut seen = std::collections::HashSet::new();
+    uris.iter().enumerate().filter(|(_, u)| !seen.insert(u.as_str())).map(|(n, _)| n).collect()
 }
 
 fn collect_page(page: &Value, uris: &mut Vec<(String, Option<i64>)>, pending: &mut Vec<String>) {
@@ -1081,6 +1180,14 @@ mod tests {
         assert_eq!(argb_hex(0x0012_3456), "#123456");
         assert_eq!(argb_hex(255), "#0000ff");
         assert_eq!(argb_hex(i32::MIN), "#000000");
+    }
+
+    #[test]
+    fn later_copies_are_found_and_the_first_one_stays() {
+        let list = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(later_copies(&list(&["a", "b", "a", "c", "b", "a"])), [2, 4, 5]);
+        assert!(later_copies(&list(&["a", "b", "c"])).is_empty());
+        assert!(later_copies(&[]).is_empty());
     }
 
     #[test]

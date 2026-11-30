@@ -1395,6 +1395,49 @@ button:active { transition-duration: .12s; }
 .trow.menu-open { background: var(--hover-strong); }
 .ico.art.pop { animation: art-in .42s var(--spring) both; }
 
+/* the cells a row has only sometimes (views::grid_cols): the "quick queue" button,
+   the queue page's "remove" button, the popularity meter, the playlist tags */
+.tqueue, .tremove {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--plum);
+  opacity: 0;
+}
+.tqueue .ico, .tremove .ico { width: 22px; height: 22px; }
+.tqueue > .ico.art, .tremove > .ico.art { width: 26px; height: 26px; }
+.trow:hover .tqueue, .trow:hover .tremove, .trow.menu-open .tqueue, .trow.menu-open .tremove,
+.trow:focus-within .tqueue, .trow:focus-within .tremove { opacity: 1; }
+.tqueue:hover, .tremove:hover { background: var(--hover-strong); }
+/* five marks: how many are lit says how popular the song is */
+.tpop { display: flex; align-items: center; gap: 3px; }
+.tpop i { flex: 0 0 8px; height: 12px; border-radius: 3px; background: var(--line); }
+.tpop i.on { background: var(--pink-2); }
+/* every row of a list with tags has the line, also an empty one: the rows of a
+   list are all the same height (a long list counts on it) */
+.ttags { display: flex; gap: 4px; height: 16px; margin-top: 3px; overflow: hidden; }
+/* (with the tags the text is taller than the cover, so it sets the row's height:
+   the artists' line is as high with the "E" of an explicit song as without it) */
+.tracks.tagged .tartist { height: 21px; line-height: 21px; }
+.ttag {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 150px;
+  padding: 0 7px;
+  border-radius: 8px;
+  background: var(--pink-soft);
+  color: var(--plum-soft);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ttag.more { flex: 0 0 auto; }
+
 /* names that lead somewhere */
 .alink { cursor: pointer; border-radius: 4px; transition: color .2s var(--ease); }
 .alink:hover { color: var(--pink-text); text-decoration: underline; text-underline-offset: 3px; }
@@ -1813,7 +1856,11 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 [data-look="spotify"] .list-title { font-weight: 800; letter-spacing: -1px; }
 [data-look="spotify"] .dj-art, [data-look="spotify"] .list-cover.recent-art { background: #282828; color: #b3b3b3; }
 [data-look="spotify"] .tlike.on { color: #1ed760; }
-[data-look="spotify"] .tmore:hover { background: rgba(255, 255, 255, .1); }
+[data-look="spotify"] .tmore:hover, [data-look="spotify"] .tqueue:hover, [data-look="spotify"] .tremove:hover { background: rgba(255, 255, 255, .1); }
+[data-look="spotify"] .tqueue, [data-look="spotify"] .tremove { color: #b3b3b3; }
+[data-look="spotify"] .tpop i { border-radius: 1px; background: #3a3a3a; }
+[data-look="spotify"] .tpop i.on { background: #b3b3b3; }
+[data-look="spotify"] .ttag { border-radius: 3px; background: #2a2a2a; color: #b3b3b3; }
 [data-look="spotify"] .top-result { background: #181818; border: 0; border-radius: 8px; }
 [data-look="spotify"] .top-result:hover { background: #282828; transform: none; }
 /* the banner: a grey fade (the --hero colours above), a plain white title */
