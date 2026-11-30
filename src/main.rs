@@ -1544,6 +1544,10 @@ fn set_app_id() {}
 /// who sees the status; it is no secret and gives no access to anything.
 const DISCORD_APP_ID: &str = "1577059510177104042";
 
+/// The app's mascot for the status (the owner's drawing on a pink square, kept in
+/// this repository: docs/discord/buddy.png). Discord fetches it by this address.
+const DISCORD_BUDDY: &str = "https://raw.githubusercontent.com/ScaraKazuha/femboy-spotify/main/docs/discord/buddy.png";
+
 /// The song for the Discord status (the extension "Discord status"): what the
 /// profile shows, and when the song started and ends (ms since 1970).
 #[derive(serde::Deserialize)]
@@ -1613,10 +1617,13 @@ fn discord_set(song: Option<&DiscordSong>) -> Result<(), String> {
             "timestamps": { "start": s.start.round() as i64, "end": s.end.round() as i64 },
             "instance": false,
         });
-        // the cover, by its address at Spotify (https only, and no longer than Discord takes)
-        if let Some(image) = s.image.as_ref().filter(|u| u.starts_with("https://") && u.len() <= 256) {
-            a["assets"] = serde_json::json!({ "large_image": image, "large_text": discord_text(&s.album) });
-        }
+        // the cover, by its address at Spotify (https only, and no longer than Discord
+        // takes), with the app's mascot as the small picture in its corner; a song
+        // without a cover shows the mascot alone
+        a["assets"] = match s.image.as_ref().filter(|u| u.starts_with("https://") && u.len() <= 256) {
+            Some(cover) => serde_json::json!({ "large_image": cover, "large_text": discord_text(&s.album), "small_image": DISCORD_BUDDY, "small_text": "Femboy Spotify" }),
+            None => serde_json::json!({ "large_image": DISCORD_BUDDY, "large_text": "Femboy Spotify" }),
+        };
         a
     });
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0).to_string();
