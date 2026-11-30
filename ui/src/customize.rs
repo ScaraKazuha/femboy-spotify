@@ -595,6 +595,8 @@ pub fn click(action: &str, arg: &str, el: &Element) {
         ("banner", "save") => app::save_banner(),
         ("banner", "reset") => app::reset_banner(),
         ("safe", _) => toggle_safe_mode(),
+        // "try again" on a page that could not be loaded
+        ("retry", _) => app::retry_view(),
         _ => {}
     }
 }

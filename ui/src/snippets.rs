@@ -44,6 +44,14 @@ pub const SNIPPETS: &[Snippet] = &[
         desc: "every cover is a circle, like a little record",
         css: ".tmain img, .card-item .cov, .np-cover, .np-cover img, .right-cover, .right-cover img { border-radius: 50%; }",
     },
+    // (no CSS here: motion.rs turns the cover while this is on, and style.css makes
+    // it round by the class motion.rs gives it)
+    Snippet {
+        id: "spin-cover",
+        name: "Spinning cover",
+        desc: "the cover in the side panel is round and turns like a record while music plays",
+        css: "",
+    },
     Snippet {
         id: "compact-rows",
         name: "Compact rows",
@@ -239,6 +247,10 @@ pub fn set(id: &str, on: bool) {
     ids.sort();
     store_set("snippets", &ids);
     apply();
+    // (the frames keep their own copy of this switch, like Lite mode's)
+    if id == "spin-cover" {
+        crate::motion::set_spin(st(|s| is_on(s, id)));
+    }
     app::render();
 }
 

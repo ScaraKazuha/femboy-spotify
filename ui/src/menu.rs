@@ -909,7 +909,7 @@ pub fn open_app_menu(btn: Element) {
                 Item::Sep,
                 item("cat", if crate::icons::plain() { "Customize" } else { "Customize ♡" }, app::open_customize),
                 with_on(
-                    item("devices", "Start with Windows", move || {
+                    item("autostart", "Start with Windows", move || {
                         spawn(async move {
                             match bridge::invoke_unit("autostart_set", serde_json::json!({ "on": !auto })).await {
                                 Ok(()) => toast(if !auto { "starts with Windows now ♡" } else { "won't start with Windows" }),

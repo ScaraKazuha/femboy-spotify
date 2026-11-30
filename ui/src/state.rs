@@ -346,7 +346,6 @@ pub struct State {
     pub vol_sent_at: f64,
     pub sleep: Sleep,
     pub pending_banner: Option<String>,
-    pub search_seq: u64,
     pub radio_seq: u64,
     // customization
     /// ids of the extensions that are on (see ext.rs)
@@ -460,7 +459,6 @@ impl State {
             vol_sent_at: 0.0,
             sleep: Sleep::default(),
             pending_banner: None,
-            search_seq: 0,
             radio_seq: 0,
             ext: crate::ext::load(),
             safe_mode: crate::customize::safe_wanted(),
@@ -566,6 +564,8 @@ impl State {
             if let Some(liked) = &self.liked {
                 self.view.tracks = Some(liked.clone());
                 self.view.loading = false;
+                // (a page that could not be loaded when it was left has its songs now)
+                self.view.error = None;
             }
         }
     }

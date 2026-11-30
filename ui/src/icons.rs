@@ -136,6 +136,35 @@ pub fn frames(base: &str, max: usize) -> usize {
     (1..=max).take_while(|i| has_art(&format!("{base}-{i}"))).count()
 }
 
+/// The address of frame `i` (counted from 1) of the little animation `base`.
+pub fn frame_src(base: &str, i: usize) -> String {
+    format!("art/icons/{base}-{i}.png")
+}
+
+thread_local! {
+    /// the animations whose frames were loaded ahead (`preload_frames`), with their
+    /// pictures: kept, so the browser keeps them ready to show
+    static FRAMES: std::cell::RefCell<Vec<(&'static str, Vec<web_sys::HtmlImageElement>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Loads the `n` frames of the animation `base` when it is first needed, once: a
+/// frame is on screen for a tenth of a second and must not arrive in the middle
+/// of it. Nothing is loaded for an animation nobody drew, or nobody plays.
+pub fn preload_frames(base: &'static str, n: usize) {
+    FRAMES.with(|f| {
+        let mut f = f.borrow_mut();
+        if f.iter().any(|(b, _)| *b == base) {
+            return;
+        }
+        let load = |i| {
+            let img = web_sys::HtmlImageElement::new().ok()?;
+            img.set_src(&frame_src(base, i));
+            Some(img)
+        };
+        f.push((base, (1..=n).filter_map(load).collect()));
+    });
+}
+
 /// Drop-in art slots: (icon name, the icon shown until a picture is dropped in).
 /// A file art/icons/<name>.png takes the slot over at the next build; in the
 /// Spotify look the slot has its own line shape (see `svg`).

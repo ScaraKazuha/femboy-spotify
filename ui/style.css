@@ -209,7 +209,8 @@ img { display: block; }
   box-shadow: 0 3px 0 var(--ledge);
   cursor: text;
 }
-.search:focus-within { border-color: var(--pink-2); box-shadow: 0 0 0 4px rgba(var(--glow-rgb), .2); }
+/* (typing in it: the pill keeps the little ledge it stands on) */
+.search:focus-within { border-color: var(--pink-2); box-shadow: 0 3px 0 var(--ledge), 0 0 0 4px var(--hover); }
 .search-icon .ico { width: 26px; height: 26px; }
 .search input {
   flex: 1;
@@ -465,7 +466,10 @@ img { display: block; }
   top: 14px;
   background: color-mix(in srgb, var(--panel-solid) 80%, transparent);
   border: 2px solid var(--line);
+  /* the pen shows when the banner is pointed at, or when the keyboard gets to it */
+  opacity: 0;
 }
+.hero:hover .hero-edit, .hero-edit:focus-visible { opacity: 1; }
 
 /* chips & tiles */
 
@@ -630,7 +634,8 @@ img { display: block; }
   /* rows light up at once under the pointer: a slow fade trails behind it on a long list */
   transition: background-color .08s linear;
 }
-.trow.head { cursor: default; color: var(--plum-soft); font-size: 14px; text-transform: lowercase; border-bottom: 2px solid var(--line); border-radius: 0; margin-bottom: 6px; }
+/* the names of the columns stay in sight while a long list scrolls under them */
+.trow.head { position: sticky; top: 0; z-index: 2; background: var(--panel-solid); cursor: default; color: var(--plum-soft); font-size: 14px; text-transform: lowercase; border-bottom: 2px solid var(--line); border-radius: 0; margin-bottom: 6px; }
 .trow:not(.head):hover { background: var(--hover); }
 .trow.playing .tname, .trow.playing .tnum { color: var(--pink-text); }
 .tnum { text-align: center; color: var(--plum-soft); font-weight: 500; }
@@ -1026,7 +1031,7 @@ img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
   box-shadow: 0 20px 60px rgba(var(--shadow-rgb), .2);
   padding: 34px 40px;
 }
-.login-card { width: 430px; text-align: center; }
+.login-card { width: 440px; text-align: center; }
 .login-card h1 { margin: 8px 0 6px; font-size: 40px; }
 .login-card p { color: var(--plum-2); font-size: 17px; }
 .login-card .hint { font-size: 14px; color: var(--plum-soft); }
@@ -1584,7 +1589,7 @@ button:active { transition-duration: .12s; }
 .now-row .trow { cursor: default; }
 
 /* name / confirm dialog */
-.ask-card { width: 420px; }
+.ask-card { width: 440px; }
 .ask-card h2 { margin: 0 0 10px; }
 .ask-card p { margin: 0 0 14px; color: var(--plum-2); }
 .ask-card input { width: 100%; height: 46px; margin-bottom: 18px; padding: 0 14px; font: inherit; font-size: 17px; }
@@ -2656,3 +2661,109 @@ kbd {
 .cz-token input:focus { border-color: var(--pink-2); box-shadow: 0 0 0 4px var(--hover); }
 [data-look="spotify"] .cz-token input { border: 0; border-radius: 4px; background: #2a2a2a; color: #fff; }
 [data-look="spotify"] .cz-token input:focus { box-shadow: 0 0 0 2px #fff; }
+
+/* ───────── entrances: every one plays once and is over in a quarter second ───────── */
+
+/* a page that was opened (app::page_in puts the class on for a moment; data that
+   arrives later draws the page without it). The block of song rows is left out:
+   a long list's is as tall as all its rows together */
+@keyframes page-in { from { opacity: 0; transform: translateY(8px); } }
+#main.page-in > :not(.tracks) { animation: page-in .2s var(--ease) both; }
+/* dialogs: the veil fades in, the card pops up */
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes card-in { from { opacity: 0; transform: translateY(10px) scale(.96); } }
+.overlay:not(.hidden) { animation: fade-in .15s both; }
+.overlay:not(.hidden) .card { animation: card-in .25s var(--spring) both; }
+/* the devices pop-up grows out of its button, like a menu out of its corner */
+.devices-pop:not(.hidden) { animation: menu-in .22s var(--spring) both; transform-origin: bottom right; }
+/* the side panel slides in when its button brings it back (app::toggle_np_panel:
+   not at start) */
+@keyframes panel-in { from { opacity: 0; transform: translateX(14px); } }
+.right.panel-in { animation: panel-in .22s var(--ease) both; }
+/* a new song's cover */
+.right-cover img { animation: fade-in .25s both; }
+/* none of it for someone who asked for less motion, or in Lite mode */
+@media (prefers-reduced-motion: reduce) {
+  #main.page-in > :not(.tracks), .overlay:not(.hidden), .overlay:not(.hidden) .card,
+  .devices-pop:not(.hidden), .right.panel-in, .right-cover img { animation: none; }
+}
+html.lite #main.page-in > :not(.tracks), html.lite .overlay:not(.hidden), html.lite .overlay:not(.hidden) .card,
+html.lite .devices-pop:not(.hidden), html.lite .right.panel-in, html.lite .right-cover img { animation: none; }
+
+/* dialogs: the two buttons of one are the same height, and the cards one width */
+.card .custom-actions .chip { height: 50px; padding: 0 22px; font-size: 17px; }
+
+/* ───────── a page that could not be loaded, and search results that are being replaced ───────── */
+
+.load-why { margin-top: 6px; font-size: 14px; opacity: .8; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.load-error .chip { margin-top: 16px; }
+/* the results of the query before, while the next answer is on its way */
+.search-page.stale { opacity: .5; pointer-events: none; }
+
+/* ───────── drawn details: each is only there once its pictures are dropped into art/icons ───────── */
+
+/* the playing row's little equalizer, in place of the note (its frames: src/motion.rs) */
+.tnum .n img.eq { width: 22px; height: 22px; object-fit: contain; }
+/* the burst over a heart that was just pressed: six frames, then it is gone (src/app.rs) */
+.heart-pop { position: fixed; z-index: 900; width: 128px; height: 128px; margin: -64px 0 0 -64px; pointer-events: none; }
+/* the banner's sparkles as the drawn twinkle: it brings its own glow */
+.hero-deco .s.drawn { filter: none; }
+/* the buddy's floating note as a picture: it is moved like the "♪" it stands in for */
+.buddy.drawn-note::after { content: none; }
+.buddy img.buddy-note {
+  position: absolute;
+  top: -8px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  filter: none;
+  will-change: auto;
+  transform-origin: center;
+  opacity: 0;
+}
+.buddy:hover img.buddy-note { animation: none; }
+.buddy.vibing img.buddy-note {
+  opacity: var(--note-o, 0);
+  transform: translate(var(--note-x, 0px), var(--note-y, 8px)) rotate(var(--note-r, 0deg));
+}
+/* (the Spotify look has no drawings: it keeps the plain note) */
+[data-look="spotify"] .buddy.drawn-note.vibing::after { content: "♪"; }
+[data-look="spotify"] .buddy img.buddy-note { display: none; }
+
+/* ───────── the snippet "spinning cover": round, and turned by src/motion.rs ───────── */
+
+.right-cover.spin, .right-cover.spin img { border-radius: 50%; }
+.right-cover.spin img { will-change: transform; }
+
+/* ───────── the cursor pet (src/pet.rs): moved by src/motion.rs, the pointer goes through it ───────── */
+
+#pet {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 800;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  /* its sheet of pictures (4 x 3 cells of 64px): src/pet.rs names the file and picks the cell */
+  background-repeat: no-repeat;
+  background-size: 256px 192px;
+  pointer-events: none;
+  will-change: transform;
+  /* nowhere until the pointer has moved once */
+  visibility: hidden;
+}
+#pet.shown { visibility: visible; }
+/* until the sheet is drawn: a small copy of the headphones buddy */
+#pet.stand-in {
+  width: 40px;
+  height: 40px;
+  margin: -20px 0 0 -20px;
+  background: url("art/headphones.png") center / contain no-repeat;
+  filter: drop-shadow(0 2px 3px rgba(var(--shadow-rgb), .3));
+}
+/* not in the Spotify look, in Lite mode, in the mini player or the lyrics strip */
+[data-look="spotify"] #pet, html.lite #pet, [data-mode] #pet { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  #pet { display: none; }
+}

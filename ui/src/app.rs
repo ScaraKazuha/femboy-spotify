@@ -35,6 +35,9 @@ pub fn render() {
     }
     let html = st(views::page_html);
     let main = main_el();
+    // (a page whose data arrives while it still fades in is simply there: what is
+    // drawn now would start the fade a second time. `go` puts the class on after this)
+    remove_class(&main, "page-in");
     main.set_inner_html(&html);
     crate::motion::look_again();
     hydrate(&main);
@@ -77,6 +80,32 @@ pub fn go(view: View, push: bool) {
     });
     main_el().set_scroll_top(0);
     render();
+    // (typing in the search box swaps one page of results for the next: the same
+    // page to the eye, and it does not fade in at every letter)
+    if push {
+        page_in();
+    }
+}
+
+thread_local! {
+    /// takes the class `page-in` off the main panel again, a moment after `page_in`
+    static PAGE_IN: std::cell::RefCell<Option<gloo_timers::callback::Timeout>> = const { std::cell::RefCell::new(None) };
+    /// the same for the side panel's `panel-in` (toggle_np_panel)
+    static PANEL_IN: std::cell::RefCell<Option<gloo_timers::callback::Timeout>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The page that was just opened fades in softly, once (the keyframes `page-in`
+/// in style.css). Only for a page someone went to: a page that is drawn again
+/// because its data arrived does not fade a second time.
+fn page_in() {
+    let main = main_el();
+    // off and, after the page was measured once, on again: the fade starts anew
+    // when the page before it was still fading
+    remove_class(&main, "page-in");
+    let _ = main.unchecked_ref::<web_sys::HtmlElement>().offset_width();
+    add_class(&main, "page-in");
+    let done = gloo_timers::callback::Timeout::new(260, || remove_class(&main_el(), "page-in"));
+    PAGE_IN.with(|t| *t.borrow_mut() = Some(done));
 }
 
 pub fn go_home() {
@@ -108,6 +137,7 @@ pub fn go_back() {
     });
     if let Some(scroll) = scroll {
         render_at(scroll);
+        page_in();
     }
 }
 
@@ -124,6 +154,7 @@ pub fn go_forward() {
     });
     if let Some(scroll) = scroll {
         render_at(scroll);
+        page_in();
     }
 }
 
@@ -136,23 +167,68 @@ fn render_if(seq: u64) {
     jump_if_waiting(seq);
 }
 
+/// Something went wrong that belongs to no page: it is only said.
 pub fn fail(e: &str) {
     toast(format!("oopsie: {e}"));
-    let redraw = st(|s| {
+}
+
+/// The page `seq` could not be loaded. It is said, and that page (on screen, or in
+/// back / forward by now) shows "couldn't load this" with a button that asks again
+/// (`retry_view`). Only that page: whatever else was opened meanwhile is not touched.
+fn fail_view(seq: u64, e: &str) {
+    let there = st(|s| {
         // (a list that did not load is not jumped into)
-        s.pending_jump = None;
-        if s.view.loading {
-            s.view.loading = false;
-            if s.view.tracks.is_none() {
-                s.view.tracks = Some(vec![]);
-            }
-            true
-        } else {
-            false
+        if s.pending_jump.as_ref().is_some_and(|p| p.0 == seq) {
+            s.pending_jump = None;
         }
+        s.update_view(seq, |v| {
+            v.loading = false;
+            v.error = Some(e.into());
+            if v.tracks.is_none() {
+                v.tracks = Some(vec![]);
+            }
+        });
+        s.view.seq == seq || s.back.iter().chain(&s.forward).any(|v| v.seq == seq)
     });
-    if redraw {
-        render();
+    // (a page that is gone, like search results that were typed over, has nothing
+    // left to say it about)
+    if !there {
+        return;
+    }
+    fail(e);
+    render_if(seq);
+}
+
+/// "try again" on a page that could not be loaded: the page that is open asks
+/// again, in place. It goes straight to the page's loader, so no new entry is put
+/// in the history and nobody asks whether that page "is open already".
+pub fn retry_view() {
+    let page = st(|s| {
+        let v = &mut s.view;
+        v.error.take()?;
+        if v.name == "recent" {
+            // (its cards are what loads: none yet)
+            v.cards = None;
+        } else {
+            v.loading = true;
+        }
+        Some((v.seq, v.name.clone(), v.kind.clone(), v.id.clone(), v.uri.clone(), v.q.clone()))
+    });
+    let Some((seq, name, kind, id, uri, q)) = page else { return };
+    render();
+    match (name.as_str(), kind.as_str()) {
+        ("list", "liked") => spawn(load_liked(seq)),
+        ("list", "playlist") => spawn(load_playlist_tracks(seq, id)),
+        ("list", "album") => spawn(load_album(seq, uri)),
+        ("list", "radio") => spawn(load_radio(seq, id)),
+        ("artist", _) => spawn(load_artist(seq, uri)),
+        ("search", _) => spawn(load_search(seq, q)),
+        ("recent", _) => spawn(load_recent(seq)),
+        // (no loader is known for this page: it must not say "loading" for ever)
+        _ => {
+            st(|s| s.update_view(seq, |v| v.loading = false));
+            render_if(seq);
+        }
     }
 }
 
@@ -168,28 +244,31 @@ pub fn open_liked() {
     });
     let seq = view.seq;
     go(view, true);
-    if have {
-        return;
+    if !have {
+        spawn(load_liked(seq));
     }
-    spawn(async move {
-        match invoke::<Vec<TrackItem>>("liked", json!({})).await {
-            Ok(list) => {
-                st(|s| {
-                    for t in &list {
-                        s.saved.insert(t.id.clone());
-                    }
-                    s.cache_tracks(&list);
-                    s.update_view(seq, |v| {
-                        v.tracks = Some(list.clone());
-                        v.loading = false;
-                    });
-                    s.liked = Some(list);
+}
+
+/// Asks for Liked Songs and gives them to their page `seq`.
+async fn load_liked(seq: u64) {
+    match invoke::<Vec<TrackItem>>("liked", json!({})).await {
+        Ok(list) => {
+            st(|s| {
+                for t in &list {
+                    s.saved.insert(t.id.clone());
+                }
+                s.cache_tracks(&list);
+                s.update_view(seq, |v| {
+                    v.tracks = Some(list.clone());
+                    v.loading = false;
+                    v.error = None;
                 });
-                render_if(seq);
-            }
-            Err(e) => fail(&e),
+                s.liked = Some(list);
+            });
+            render_if(seq);
         }
-    });
+        Err(e) => fail_view(seq, &e),
+    }
 }
 
 /// history of what you played in femboy spotify (kept on this computer)
@@ -231,11 +310,12 @@ async fn load_playlist_tracks(seq: u64, id: String) {
                 s.update_view(seq, |v| {
                     v.tracks = Some(tracks.clone());
                     v.loading = false;
+                    v.error = None;
                 });
             });
             render_if(seq);
         }
-        Err(e) => fail(&e),
+        Err(e) => fail_view(seq, &e),
     }
 }
 
@@ -251,45 +331,54 @@ pub fn do_search(q: String) {
     if q.chars().count() < 2 {
         return;
     }
-    let (view, seq, push) = st(|s| {
-        s.search_seq += 1;
+    let (view, push) = st(|s| {
+        let typing_on = s.view.name == "search";
         let mut v = s.new_view("search");
         v.kind = "search".into();
         v.q = q.clone();
         v.title = format!("\"{q}\"");
-        v.tab = if s.view.name == "search" { s.view.tab.clone() } else { "all".into() };
+        v.tab = if typing_on { s.view.tab.clone() } else { "all".into() };
         v.tracks = Some(vec![]);
         v.loading = true;
-        (v, s.search_seq, s.view.name != "search")
-    });
-    let vseq = view.seq;
-    go(view, push);
-    spawn(async move {
-        match invoke::<SearchResults>("search_all", json!({ "q": q })).await {
-            Ok(r) => {
-                let current = st(|s| {
-                    s.cache_tracks(&r.tracks);
-                    forget_old_cards(s);
-                    for c in r.artists.iter().chain(r.albums.iter()) {
-                        s.cards.insert(c.uri.clone(), c.clone());
-                    }
-                    if s.search_seq != seq {
-                        return false;
-                    }
-                    s.update_view(vseq, |v| {
-                        v.tracks = Some(r.tracks.clone());
-                        v.results = Some(r.clone());
-                        v.loading = false;
-                    });
-                    true
-                });
-                if current {
-                    render_if(vseq);
-                }
+        // typing on in the search box: what the query before found stays on the
+        // page, dimmed, until the new answer is here (no loading star in between).
+        // It moves over: the page it was on is replaced by this one
+        if typing_on && s.view.results.is_some() {
+            v.results = s.view.results.take();
+            // (the rows on the page point into `tracks`)
+            if let Some(found) = s.view.tracks.take() {
+                v.tracks = Some(found);
             }
-            Err(e) => fail(&e),
         }
+        (v, !typing_on)
     });
+    let seq = view.seq;
+    go(view, push);
+    spawn(load_search(seq, q));
+}
+
+/// Asks what `q` finds and gives it to the search page `seq`. (A page that was
+/// typed over meanwhile is gone, and its answer with it.)
+async fn load_search(seq: u64, q: String) {
+    match invoke::<SearchResults>("search_all", json!({ "q": q })).await {
+        Ok(r) => {
+            st(|s| {
+                s.cache_tracks(&r.tracks);
+                forget_old_cards(s);
+                for c in r.artists.iter().chain(r.albums.iter()) {
+                    s.cards.insert(c.uri.clone(), c.clone());
+                }
+                s.update_view(seq, |v| {
+                    v.tracks = Some(r.tracks.clone());
+                    v.results = Some(r.clone());
+                    v.loading = false;
+                    v.error = None;
+                });
+            });
+            render_if(seq);
+        }
+        Err(e) => fail_view(seq, &e),
+    }
 }
 
 /// The cards seen in searches and in the history are remembered for `open_card`
@@ -421,6 +510,10 @@ pub fn set_home_hero(id: &str) {
 pub fn toggle_np_panel() {
     let hidden = el("app").class_list().toggle("no-right").unwrap_or(false);
     toggle(&el("btn-np"), "active", !hidden);
+    // brought back by its button, the panel slides in (not at start, where it is
+    // simply there)
+    toggle(&el("right"), "panel-in", !hidden);
+    PANEL_IN.with(|t| *t.borrow_mut() = (!hidden).then(|| gloo_timers::callback::Timeout::new(260, || remove_class(&el("right"), "panel-in"))));
     if store_get("npRemember", true) {
         store_set("npPanel", &!hidden);
     }
@@ -675,6 +768,8 @@ fn set_cover(id: &str, url: Option<&str>) {
         return;
     }
     boxed.set_inner_html(&format!(r#"<img{} src="{}" alt="">"#, if url.is_none() { r#" class="cover-placeholder""# } else { "" }, esc(src)));
+    // (a cover that turns goes on turning: the new picture is found at once)
+    crate::motion::look_again();
 }
 
 /// The liked mark of the song that plays (in the player bar and the side panel).
@@ -732,8 +827,11 @@ pub fn render_now() {
         toggle(row, "playing", playing);
         if let Some(n) = query(row, ".tnum .n") {
             let num = attr(row, "data-n").unwrap_or_default();
-            set_text(&n, if playing { "♪" } else { &num });
+            // (the note, or the drawn equalizer: the same mark the row is drawn with)
+            if playing { n.set_inner_html(views::playing_mark()) } else { set_text(&n, &num) }
         }
+        // (a drawn equalizer is found by the frames that step it)
+        crate::motion::look_again();
     }
 }
 
@@ -751,6 +849,7 @@ pub fn render_play_state() {
     set_icon(&el("btn-repeat"), if repeat == "one" { "repeat-one" } else { "repeat" });
     toggle(&el("btn-repeat"), "active", repeat != "off");
     set_icon(&el("btn-mute"), if muted || volume == 0.0 { "volume-off" } else { "volume" });
+    draw_big_play();
     // the now-playing file says whether the song plays (an extension: it looks
     // at its switch first, and writes only what the file does not say yet)
     crate::ext::write_now_playing();
@@ -831,6 +930,60 @@ pub fn context_of(v: &View) -> Option<String> {
         "album" => Some(v.uri.clone()),
         // search results, history, queue: send the list itself
         _ => None,
+    }
+}
+
+/// Is the list of the page `v` the one the music was started from, playing or
+/// paused? A page with a context of its own (Liked Songs, a playlist, an album)
+/// is known by it; a page without one (an artist's songs, a song radio) by the
+/// name its list was started under. `index`: the song on screen is one of that
+/// list, so music that went on somewhere else since does not count.
+pub fn list_current(s: &State, v: &View) -> bool {
+    if s.index < 0 {
+        return false;
+    }
+    // (a list that is sorted or searched in is sent as the list itself, under its
+    // name: the same choice `play_row` makes)
+    match context_of(v).filter(|_| !views::is_reordered(v)) {
+        Some(ctx) => s.ctx.as_ref() == Some(&ctx),
+        None => s.ctx.is_none() && !v.title.is_empty() && s.context == v.title,
+    }
+}
+
+/// Does the music play from the list of the page `v` right now? (Its big play
+/// button shows "pause" then.)
+pub fn list_playing(s: &State, v: &View) -> bool {
+    s.playing && list_current(s, v)
+}
+
+/// The same two questions for the banner's button, which plays the featured
+/// playlist (Liked Songs while the library has no playlist).
+pub fn featured_current(s: &State) -> bool {
+    let ctx = match views::featured(s) {
+        Some(p) => format!("spotify:playlist:{}", p.id),
+        None => "liked".to_string(),
+    };
+    s.index >= 0 && s.ctx.as_ref() == Some(&ctx)
+}
+
+pub fn featured_playing(s: &State) -> bool {
+    s.playing && featured_current(s)
+}
+
+/// The big play buttons on the page (a list's, the banner's) show what a press
+/// of them does now: "pause" while their own list plays. Called whenever the
+/// music starts or stops; a button that shows the right picture is left alone.
+fn draw_big_play() {
+    for id in ["list-play", "hero-play"] {
+        let Some(b) = try_el(id) else { continue };
+        let on = st(|s| if id == "hero-play" { featured_playing(s) } else { list_playing(s, &s.view) });
+        let name = views::big_play_icon(on);
+        if attr(&b, "data-icon").as_deref() == Some(name) {
+            continue;
+        }
+        set_icon(&b, name);
+        let tip = if on { "pause".to_string() } else { attr(&b, "data-play-tip").unwrap_or_else(|| "play".into()) };
+        let _ = b.set_attribute("title", &tip);
     }
 }
 
@@ -1326,12 +1479,16 @@ pub fn apply_remote(r: RemoteState) {
 
 // ---------- devices ----------
 
-fn kind_icon(kind: &str) -> &'static str {
+/// The picture of a kind of device in the devices pop-up. Each is an art slot
+/// (icons.rs): the drawn device once its picture is dropped in, until then the
+/// icon the pop-up always showed for it.
+pub fn kind_icon(kind: &str) -> &'static str {
     match kind {
-        "speaker" | "car" => "volume",
-        "tv" | "cast" | "console" => "mini",
-        "watch" => "disc",
-        _ => "devices",
+        "speaker" | "car" => "device-speaker",
+        "tv" | "cast" | "console" => "device-tv",
+        // (a watch is a small phone here: it used to show the album picture)
+        "phone" | "tablet" | "watch" => "device-phone",
+        _ => "device-computer",
     }
 }
 
@@ -1491,6 +1648,71 @@ pub fn toggle_saved(t: TrackItem, want: Option<bool>) {
             }
         }
     });
+}
+
+/// A heart button (`btn`) was pressed for the song `t`: the song is liked or
+/// unliked, and one that is liked by it gets a little burst over that button.
+pub fn press_like(t: TrackItem, btn: &Element) {
+    let likes = t.uri.starts_with("spotify:track:") && !t.id.is_empty() && !st(|s| s.saved.contains(&t.id));
+    // (where the button is, asked first: liking may draw the page again)
+    let r = btn.get_bounding_client_rect();
+    toggle_saved(t, None);
+    if likes && r.width() > 0.0 {
+        like_burst(r.left() + r.width() / 2.0, r.top() + r.height() / 2.0);
+    }
+}
+
+/// The frames of the burst: art/icons/heart-pop-1.png to heart-pop-6.png.
+const BURST_FRAMES: usize = 6;
+
+thread_local! {
+    /// the burst that plays right now: its picture, and the timer that steps it
+    static BURST: std::cell::RefCell<Option<(Element, gloo_timers::callback::Interval)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Plays the burst once around the point (x, y) of the window: a picture laid over
+/// the page that shows its six frames in about a third of a second and is gone.
+/// Only once all six are dropped in (until then the heart just pops, as it always
+/// did), and not in the Spotify look, in Lite mode or for someone who asked for
+/// less motion.
+fn like_burst(x: f64, y: f64) {
+    if crate::icons::plain() || crate::motion::calm() || crate::icons::frames("heart-pop", BURST_FRAMES) != BURST_FRAMES {
+        return;
+    }
+    // (the first burst loads its frames; its own first frames may come a moment late)
+    crate::icons::preload_frames("heart-pop", BURST_FRAMES);
+    // one at a time: a burst that still plays makes way
+    end_burst();
+    let Some(body) = document().body() else { return };
+    let Ok(pic) = document().create_element("img") else { return };
+    pic.set_class_name("heart-pop");
+    let _ = pic.set_attribute("alt", "");
+    let _ = pic.set_attribute("src", &crate::icons::frame_src("heart-pop", 1));
+    set_style(&pic, "left", &format!("{x:.0}px"));
+    set_style(&pic, "top", &format!("{y:.0}px"));
+    let _ = body.append_child(&pic);
+    let mut frame = 1;
+    let timer = gloo_timers::callback::Interval::new(58, move || {
+        frame += 1;
+        if frame > BURST_FRAMES {
+            // (the timer goes with the picture: nothing is left running)
+            return end_burst();
+        }
+        BURST.with(|b| {
+            if let Some((pic, _)) = b.borrow().as_ref() {
+                let _ = pic.set_attribute("src", &crate::icons::frame_src("heart-pop", frame));
+            }
+        });
+    });
+    BURST.with(|b| *b.borrow_mut() = Some((pic, timer)));
+}
+
+/// Takes the burst's picture off the page and stops its timer.
+fn end_burst() {
+    if let Some((pic, timer)) = BURST.with(|b| b.borrow_mut().take()) {
+        pic.remove();
+        drop(timer);
+    }
 }
 
 fn apply_saved(t: &TrackItem, on: bool) {
@@ -1919,26 +2141,30 @@ pub fn open_artist(uri: String) {
     });
     let seq = view.seq;
     go(view, true);
-    spawn(async move {
-        match invoke::<ArtistPage>("artist_page", json!({ "uri": uri })).await {
-            Ok(a) => {
-                st(|s| {
-                    s.cache_tracks(&a.top);
-                    s.update_view(seq, |v| {
-                        v.image = a.image.clone();
-                        v.top = a.top.clone();
-                        v.albums = a.albums.clone();
-                        v.singles = a.singles.clone();
-                        v.loading = false;
-                        v.title = a.name.clone();
-                        v.tracks = Some(a.top.clone());
-                    });
+    spawn(load_artist(seq, uri));
+}
+
+/// Asks for the artist `uri` and gives what comes to their page `seq`.
+async fn load_artist(seq: u64, uri: String) {
+    match invoke::<ArtistPage>("artist_page", json!({ "uri": uri })).await {
+        Ok(a) => {
+            st(|s| {
+                s.cache_tracks(&a.top);
+                s.update_view(seq, |v| {
+                    v.image = a.image.clone();
+                    v.top = a.top.clone();
+                    v.albums = a.albums.clone();
+                    v.singles = a.singles.clone();
+                    v.loading = false;
+                    v.error = None;
+                    v.title = a.name.clone();
+                    v.tracks = Some(a.top.clone());
                 });
-                render_if(seq);
-            }
-            Err(e) => fail(&e),
+            });
+            render_if(seq);
         }
-    });
+        Err(e) => fail_view(seq, &e),
+    }
 }
 
 pub fn open_album(uri: String) {
@@ -1954,38 +2180,44 @@ pub fn open_album(uri: String) {
     });
     let seq = view.seq;
     go(view, true);
-    spawn(async move {
-        match invoke::<AlbumPage>("album_page", json!({ "uri": uri })).await {
-            Ok(al) => {
-                let links = al
-                    .artists
-                    .iter()
-                    .map(|a| format!(r#"<span class="alink" data-artist="{}">{}</span>"#, esc(&a.uri), esc(&a.name)))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let sub_html = format!("{links}{}", if al.year > 0 { format!(" · {}", al.year) } else { String::new() });
-                st(|s| {
-                    s.cache_tracks(&al.tracks);
-                    s.update_view(seq, |v| {
-                        v.title = al.name.clone();
-                        v.image = al.image.clone();
-                        v.sub_html = Some(sub_html.clone());
-                        v.sub = al.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
-                        v.tracks = Some(al.tracks.clone());
-                        v.loading = false;
-                    });
+    spawn(load_album(seq, uri));
+}
+
+/// Asks for the album `uri` and gives what comes to its page `seq`.
+async fn load_album(seq: u64, uri: String) {
+    match invoke::<AlbumPage>("album_page", json!({ "uri": uri })).await {
+        Ok(al) => {
+            let links = al
+                .artists
+                .iter()
+                .map(|a| format!(r#"<span class="alink" data-artist="{}">{}</span>"#, esc(&a.uri), esc(&a.name)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sub_html = format!("{links}{}", if al.year > 0 { format!(" · {}", al.year) } else { String::new() });
+            st(|s| {
+                s.cache_tracks(&al.tracks);
+                s.update_view(seq, |v| {
+                    v.title = al.name.clone();
+                    v.image = al.image.clone();
+                    v.sub_html = Some(sub_html.clone());
+                    v.sub = al.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
+                    v.tracks = Some(al.tracks.clone());
+                    v.loading = false;
+                    v.error = None;
                 });
-                render_if(seq);
-            }
-            Err(e) => fail(&e),
+            });
+            render_if(seq);
         }
-    });
+        Err(e) => fail_view(seq, &e),
+    }
 }
 
 pub fn open_radio(t: TrackItem) {
     let view = st(|s| {
         let mut v = s.new_view("list");
         v.kind = "radio".into();
+        // (the song the radio is made from: what "try again" asks for)
+        v.id = t.id.clone();
         v.title = format!("{} Radio", t.name);
         v.sub = format!("songs like {} by {}", t.name, t.artists);
         v.image = t.image_large.clone().or_else(|| t.image.clone());
@@ -1994,21 +2226,25 @@ pub fn open_radio(t: TrackItem) {
     });
     let seq = view.seq;
     go(view, true);
-    spawn(async move {
-        match invoke::<Vec<TrackItem>>("song_radio", json!({ "id": t.id })).await {
-            Ok(tracks) => {
-                st(|s| {
-                    s.cache_tracks(&tracks);
-                    s.update_view(seq, |v| {
-                        v.tracks = Some(tracks.clone());
-                        v.loading = false;
-                    });
+    spawn(load_radio(seq, t.id.clone()));
+}
+
+/// Asks for songs like the song `id` and gives them to the radio page `seq`.
+async fn load_radio(seq: u64, id: String) {
+    match invoke::<Vec<TrackItem>>("song_radio", json!({ "id": id })).await {
+        Ok(tracks) => {
+            st(|s| {
+                s.cache_tracks(&tracks);
+                s.update_view(seq, |v| {
+                    v.tracks = Some(tracks.clone());
+                    v.loading = false;
+                    v.error = None;
                 });
-                render_if(seq);
-            }
-            Err(e) => fail(&e),
+            });
+            render_if(seq);
         }
-    });
+        Err(e) => fail_view(seq, &e),
+    }
 }
 
 pub fn open_card(uri: String) {
@@ -2051,25 +2287,29 @@ pub fn open_recent() {
     });
     let seq = view.seq;
     go(view, true);
-    spawn(async move {
-        match invoke::<Vec<Card>>("recent_spotify", json!({})).await {
-            Ok(cards) => st(|s| {
+    spawn(load_recent(seq));
+}
+
+/// Asks Spotify where the user listened lately and gives the cards to the history
+/// page `seq` (the songs played here are on it already).
+async fn load_recent(seq: u64) {
+    match invoke::<Vec<Card>>("recent_spotify", json!({})).await {
+        Ok(cards) => {
+            st(|s| {
                 forget_old_cards(s);
                 for c in &cards {
                     s.cards.insert(c.uri.clone(), c.clone());
                 }
                 s.recent_cards = Some(cards.clone());
-                s.update_view(seq, |v| v.cards = Some(cards.clone()));
-            }),
-            Err(e) => st(|s| {
                 s.update_view(seq, |v| {
-                    v.cards = Some(vec![]);
-                    v.error = Some(e.clone());
-                })
-            }),
+                    v.cards = Some(cards.clone());
+                    v.error = None;
+                });
+            });
+            render_if(seq);
         }
-        render_if(seq);
-    });
+        Err(e) => fail_view(seq, &e),
+    }
 }
 
 pub fn open_queue() {
@@ -2857,6 +3097,8 @@ pub fn set_sleep(min: Option<u32>) {
         if st(|s| s.playing) {
             control("pause");
         }
+        // (the buddy goes to sleep with it)
+        crate::motion::set_asleep();
         toast("sleep timer: good night ☾");
     });
     st(|s| {
@@ -2872,6 +3114,8 @@ fn check_sleep_on_track_change(uri: &str) {
     if stop {
         clear_sleep();
         control("pause");
+        // (the buddy goes to sleep with it)
+        crate::motion::set_asleep();
         toast("sleep timer: good night ☾");
     }
 }

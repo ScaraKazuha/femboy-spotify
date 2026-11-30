@@ -176,6 +176,15 @@ pub const EXTS: &[Ext] = &[
         network: false,
     },
     Ext {
+        id: "pet",
+        name: "Cursor pet",
+        desc: "a little buddy follows the pointer around the window at its own calm pace, and falls asleep when the pointer rests (not in the Spotify look, in Lite mode or in the mini player)",
+        icon: "cat",
+        default_on: false,
+        labs: true,
+        network: false,
+    },
+    Ext {
         id: "pretty-lyrics",
         name: "Pretty lyrics",
         desc: "on the lyrics page: the cover drifts behind the lines as a soft blur, the line that is sung fills up from left to right, and a long pause shows three hearts filling",
@@ -269,7 +278,11 @@ fn is_song(t: &Track) -> bool {
 /// At start, once the page is drawn: what the extensions that are on keep is read
 /// or set up. (The listeners of the ones that have some are bound in events::setup.)
 pub fn start() {
-    let (bin, bookmarks, shy, ratings) = st(|s| (is_on(s, "trash-bin"), is_on(s, "bookmarks"), is_on(s, "shy-mode"), is_on(s, "ratings")));
+    let (bin, bookmarks, shy, ratings, pet) =
+        st(|s| (is_on(s, "trash-bin"), is_on(s, "bookmarks"), is_on(s, "shy-mode"), is_on(s, "ratings"), is_on(s, "pet")));
+    if pet {
+        crate::pet::set(true);
+    }
     if bin {
         crate::trash::load();
     }
@@ -473,6 +486,10 @@ pub fn toggled(id: &str, on: bool) {
     // often or too late)
     if id == "lite" {
         crate::motion::set_lite(on);
+    }
+    // the cursor pet comes with its listener and goes with it
+    if id == "pet" {
+        crate::pet::set(on);
     }
     // (the same for "pretty lyrics"; the lyrics page itself is drawn again by `set`)
     if id == "pretty-lyrics" {

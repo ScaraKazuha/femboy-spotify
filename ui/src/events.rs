@@ -169,7 +169,7 @@ fn main_click(e: Event) {
     }
     if has("data-like") {
         if let Some(t) = num(&el, "data-like").and_then(|i| st(|s| s.view_track(i))) {
-            toggle_saved(t, None);
+            press_like(t, &el);
         }
         return;
     }
@@ -216,13 +216,22 @@ fn main_click(e: Event) {
     match id.as_str() {
         // the banner's picture and title, the home page's order, the featured playlist
         "hero-edit" => menu::open_hero_menu(el),
-        "hero-play" => play_featured(),
+        // (a press while its playlist is the one in the player pauses it, or lets it
+        // go on: it does not start the playlist over)
+        "hero-play" => {
+            if st(|s| featured_current(s)) { toggle_play() } else { play_featured() }
+        }
         "list-play" | "list-shuffle" => {
             let (n, shuffle_now) = st(|s| (s.view.shown.as_ref().or(s.view.tracks.as_ref()).map_or(0, Vec::len), s.shuffle));
             if n == 0 {
                 return;
             }
             let shuffle = id == "list-shuffle";
+            // the big play button of the list that is in the player already pauses
+            // it, or lets it go on, instead of starting it over
+            if !shuffle && st(|s| list_current(s, &s.view)) {
+                return toggle_play();
+            }
             if shuffle != shuffle_now {
                 set_option("shuffle", shuffle);
             }
@@ -409,8 +418,14 @@ fn bind_chrome() {
             render_play_state();
         }
     });
-    click("right-add", |_| save_current());
-    click("np-add", |_| save_current());
+    // the hearts of the song that plays (a like gets its little burst over the button)
+    for id in ["right-add", "np-add"] {
+        click(id, move |_| {
+            if let Some(t) = st(|s| s.now.clone()) {
+                press_like(t, &el(id));
+            }
+        });
+    }
     click("right-title", |_| jump_to_playing());
     // the cheat sheet: a click beside its card closes it
     click("cheats", |e| {

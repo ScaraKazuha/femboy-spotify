@@ -21,6 +21,7 @@ mod menu;
 mod motion;
 mod pages;
 mod palette;
+mod pet;
 mod prefs;
 mod releases;
 mod snippets;

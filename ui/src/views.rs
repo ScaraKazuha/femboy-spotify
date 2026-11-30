@@ -50,6 +50,19 @@ pub fn empty_html(text: &str) -> String {
     format!(r#"<div class="empty"><img class="empty-art" src="art/icons/empty.png" alt="">{text}</div>"#)
 }
 
+/// What a page shows when it could not be loaded: that it could not, why, and a
+/// button that asks again (app::retry_view). With a picture of its own when one is
+/// dropped in (art/icons/error.png). `small`: as a part of a page, not all of it.
+pub fn error_html(why: &str, small: bool) -> String {
+    let pic = if crate::icons::has_art("error") { "error" } else { "empty" };
+    format!(
+        r#"<div class="empty load-error{}"><img class="empty-art" src="art/icons/{pic}.png" alt="">{}<div class="load-why">{}</div><button class="chip" data-cz="retry:">try again</button></div>"#,
+        if small { " small" } else { "" },
+        if crate::icons::plain() { "couldn’t load this" } else { "couldn’t load this (｡•́︿•̀｡)" },
+        esc(why),
+    )
+}
+
 pub fn section_head(title: &str) -> String {
     format!(r#"<div class="section-head"><h2>{}</h2><div class="line">{}</div></div>"#, esc(title), icon("heart"))
 }
@@ -75,6 +88,54 @@ pub fn explicit_flag(t: &Track) -> &'static str {
         r#"<img class="tflag" src="art/icons/explicit.png" alt="E" data-tip="explicit" draggable="false">"#
     } else {
         r#"<span class="tflag" data-tip="explicit">E</span>"#
+    }
+}
+
+/// What the row of the song that plays shows in place of its number: a note, or
+/// the little equalizer once its four frames are dropped in (art/icons/eq-1.png to
+/// eq-4.png: motion.rs steps them while the music plays). A note in the Spotify look.
+pub fn playing_mark() -> &'static str {
+    if !crate::icons::plain() && crate::icons::frames("eq", 4) == 4 {
+        r#"<img class="eq" src="art/icons/eq-1.png" alt="♪" draggable="false">"#
+    } else {
+        "♪"
+    }
+}
+
+/// The picture of a big play button (a list's, the banner's). While the music
+/// plays from that very list it is "pause": the plain shape in the Spotify look,
+/// else the drawn one, which is an art slot. Until its picture is dropped in
+/// (art/icons/pause-big.png) the slot shows the play picture: a thin line pause
+/// would look wrong next to the drawn buttons.
+pub fn big_play_icon(playing: bool) -> &'static str {
+    if !playing {
+        "play"
+    } else if crate::icons::plain() {
+        "pause"
+    } else {
+        "pause-big"
+    }
+}
+
+/// A big play button: `id` is list-play or hero-play, `class` its look, `what`
+/// the name of what it plays. (`data-icon`: app::draw_big_play changes the picture
+/// when the music starts or stops.)
+fn big_play(id: &str, class: &str, playing: bool, what: &str) -> String {
+    let name = big_play_icon(playing);
+    // (`data-play-tip`: what the button says again once the music has stopped)
+    let play_tip = format!("play {}", esc(what));
+    let play_tip = play_tip.trim_end();
+    let tip = if playing { "pause" } else { play_tip };
+    format!(r#"<button class="{class}" id="{id}" data-icon="{name}" data-play-tip="{play_tip}" title="{tip}">{}</button>"#, icon(name))
+}
+
+/// A cover that is a drawing: its own big picture once that is dropped in
+/// (art/icons/<name>.png), else `fallback`. The Spotify look keeps the fallback.
+fn drawn_cover(name: &str, class: &str, fallback: String) -> String {
+    if !crate::icons::plain() && crate::icons::has_art(name) {
+        format!(r#"<img class="{class}" src="art/icons/{name}.png" alt="">"#)
+    } else {
+        fallback
     }
 }
 
@@ -262,6 +323,7 @@ pub fn tracks_html(s: &State, tracks: &[TrackItem], o: &RowOpts) -> String {
     let bin = crate::trash::in_use(s);
     // (the same two pictures on every row: made once)
     let (play, dots) = (icon("play"), icon("dots"));
+    let mark = playing_mark();
     let (queue_pic, remove_pic) = (if o.queue_btn { icon("queue") } else { String::new() }, if o.remove_btn { icon("queue-remove") } else { String::new() });
     let cell = |shown: bool, html: &str| if shown { html.to_string() } else { String::new() };
     let mut html = format!(r#"<div class="tracks{}" style="--cols: {}">"#, if o.tags.is_some() { " tagged" } else { "" }, grid_cols(o));
@@ -321,7 +383,7 @@ pub fn tracks_html(s: &State, tracks: &[TrackItem], o: &RowOpts) -> String {
             selected_cls = if o.sel.binary_search(&i).is_ok() { " selected" } else { "" },
             trashed_cls = if bin && crate::trash::is_binned(s, t) { " trashed" } else { "" },
             num = n + 1,
-            numtxt = if playing { "♪".to_string() } else { (n + 1).to_string() },
+            numtxt = if playing { mark.to_string() } else { (n + 1).to_string() },
             img = thumb(&t.image, small),
             flag = explicit_flag(t),
             artists = artist_links(t),
@@ -480,10 +542,14 @@ fn chosen_hero(s: &State) -> Option<&Playlist> {
 /// The playlist the banner shows and its button plays: the chosen one, else
 /// "Boykisser Mix" when there is one, else the first of the library.
 pub fn featured_playlist(s: &State) -> Option<Playlist> {
+    featured(s).cloned()
+}
+
+/// The same, to look at (no copy is made).
+pub fn featured(s: &State) -> Option<&Playlist> {
     chosen_hero(s)
         .or_else(|| s.playlists.iter().find(|p| p.name.to_lowercase().contains("boykisser")))
         .or_else(|| s.playlists.first())
-        .cloned()
 }
 
 fn hero_html(s: &State) -> String {
@@ -491,6 +557,8 @@ fn hero_html(s: &State) -> String {
     let custom: bool = store_get("bannerOn", false);
     let banner_title: String = store_get("bannerTitle", String::new());
     let featured = featured_playlist(s);
+    // (its button shows "pause" while the music plays from that playlist)
+    let on = crate::app::featured_playing(s);
     // a playlist was chosen for the banner. (Until the library is here nobody knows
     // whether it still exists: it counts as chosen, so the painted banner below
     // does not show for a moment at every start.)
@@ -501,11 +569,10 @@ fn hero_html(s: &State) -> String {
         let name = featured.map(|p| p.name).unwrap_or_else(|| "Liked Songs".into());
         return format!(
             r#"<section class="hero art-hero" style="background-image:url('art/boykisser-banner.jpg')">
-      <button class="art-play" id="hero-play" title="play {}">{}</button>
+      {}
       <button class="icon-btn hero-edit" id="hero-edit" title="banner and home page">{}</button>
     </section>"#,
-            esc(&name),
-            icon("play"),
+            big_play("hero-play", "art-play", on, &name),
             icon("pen")
         );
     }
@@ -527,15 +594,24 @@ fn hero_html(s: &State) -> String {
         let big_img = featured.as_ref().map(|p| img(&p.image)).unwrap_or_else(|| PLACEHOLDER.into());
         format!(r#"<div class="hero-stickers">{small}<div class="sticker big" style="background-image:url('{big_img}')"></div></div>"#)
     };
+    // the sparkles: the drawn twinkle once it is dropped in (art/icons/twinkle.png),
+    // which needs no glow around it
+    let twinkle = crate::icons::has_art("twinkle") && !crate::icons::plain();
     let deco: String = [
         ('s', 3, 10, 22), ('s', 30, 6, 16), ('s', 58, 70, 28), ('s', 88, 12, 20), ('s', 46, 22, 14), ('s', 93, 70, 26),
         ('h', 2, 52, 30), ('h', 52, 14, 40), ('h', 40, 78, 26), ('h', 85, 36, 30),
     ]
     .iter()
     .map(|(k, x, y, sz)| {
+        let star = *k == 's';
         format!(
-            r#"<span class="{k}" style="left:{x}%;top:{y}%;width:{sz}px;height:{sz}px">{}</span>"#,
-            icon(if *k == 's' { "sparkle" } else { "heart" })
+            r#"<span class="{k}{}" style="left:{x}%;top:{y}%;width:{sz}px;height:{sz}px">{}</span>"#,
+            if star && twinkle { " drawn" } else { "" },
+            match (star, twinkle) {
+                (true, true) => r#"<img class="ico art" src="art/icons/twinkle.png" alt="" draggable="false">"#.to_string(),
+                (true, false) => icon("sparkle"),
+                (false, _) => icon("heart"),
+            }
         )
     })
     .collect();
@@ -550,15 +626,14 @@ fn hero_html(s: &State) -> String {
     <div class="hero-content">
       <h1 class="hero-title">{}</h1>
       <div class="hero-row">
-        <button class="hero-play" id="hero-play" title="play {}">{}</button>
+        {}
         <span class="hero-sub">{sub}</span>
       </div>
     </div>
     <button class="icon-btn hero-edit" id="hero-edit" title="banner and home page">{}</button>
   </section>"#,
         esc(&title),
-        esc(&playing),
-        icon("play"),
+        big_play("hero-play", "hero-play", on, &playing),
         icon("pen")
     )
 }
@@ -682,15 +757,12 @@ fn home_html(s: &State) -> String {
                 format!(r#"<div class="chips">{chips}</div>"#)
             }
             "tiles" if all => {
-                // (a drawing of its own when one is dropped in, like the other covers)
-                let recent_art = if !crate::icons::plain() && crate::icons::has_art("recent-cover") {
-                    r#"<img class="tile-art" src="art/icons/recent-cover.png" alt="">"#.to_string()
-                } else {
-                    format!(r#"<div class="tile-art tile-icon">{}</div>"#, icon("pie"))
-                };
+                // (drawings of their own when they are dropped in, like the other covers)
+                let recent_art = drawn_cover("recent-cover", "tile-art", format!(r#"<div class="tile-art tile-icon">{}</div>"#, icon("pie")));
+                let dj_art = drawn_cover("dj-cover", "tile-art", r#"<img class="dj-art" src="art/headphones.png" alt="">"#.to_string());
                 let mut tiles = vec![
                     r#"<button class="tile" data-open="liked"><img class="tile-art liked-cover" src="art/icons/liked-cover.png" alt=""><span>Liked Songs</span></button>"#.to_string(),
-                    r#"<button class="tile" data-open="dj" title="Spotify DJ"><img class="dj-art" src="art/headphones.png" alt=""><span>DJ X</span></button>"#.to_string(),
+                    format!(r#"<button class="tile" data-open="dj" title="Spotify DJ">{dj_art}<span>DJ X</span></button>"#),
                     format!(r#"<button class="tile" data-open="recent">{recent_art}<span>Recently played</span></button>"#),
                 ];
                 tiles.extend(s.playlists.iter().take(usize::from(cfg.tiles)).map(|p| {
@@ -790,14 +862,16 @@ fn library_html(s: &State) -> String {
       <div class="list-meta">{} playlists</div>
     </div></div>
     <div class="cards">
-      <button class="card-item" id="create-playlist"><img class="cov" src="art/icons/create.png" alt=""><div class="t">Create playlist</div><div class="st">a new one, just yours</div></button>
+      <button class="card-item" id="create-playlist">{create}<div class="t">Create playlist</div><div class="st">a new one, just yours</div></button>
       <button class="card-item" data-open="liked"><img class="cov liked-cover" src="art/icons/liked-cover.png" alt=""><div class="t">Liked Songs</div><div class="st">♡</div></button>
-      <button class="card-item" data-open="dj"><img class="cov dj-art" src="art/headphones.png" alt=""><div class="t">DJ X</div><div class="st">Spotify DJ ♪</div></button>
+      <button class="card-item" data-open="dj">{dj}<div class="t">DJ X</div><div class="st">Spotify DJ ♪</div></button>
       {pages}
       {}
     </div>"#,
         s.playlists.len(),
-        s.playlists.iter().map(card_html).collect::<String>()
+        s.playlists.iter().map(card_html).collect::<String>(),
+        create = drawn_cover("create-cover", "cov", r#"<img class="cov" src="art/icons/create.png" alt="">"#.to_string()),
+        dj = drawn_cover("dj-cover", "cov", r#"<img class="cov dj-art" src="art/headphones.png" alt="">"#.to_string()),
     )
 }
 
@@ -823,7 +897,9 @@ fn list_html(s: &State, v: &View) -> String {
         _ => "",
     };
     let tracks: &[TrackItem] = v.tracks.as_deref().unwrap_or(&[]);
-    let body = if v.loading {
+    let body = if let Some(why) = &v.error {
+        error_html(why, false)
+    } else if v.loading {
         loading()
     } else if tracks.is_empty() {
         empty_html("nothing here yet~")
@@ -849,13 +925,13 @@ fn list_html(s: &State, v: &View) -> String {
     } else {
         format!(
             r#"<div class="list-actions">
-      <button class="round-play" id="list-play" title="play">{play}</button>
+      {play}
       <button class="icon-btn" id="list-shuffle" title="shuffle play">{shuffle}</button>
       {save}
       {more}
       {tools}
     </div>"#,
-            play = icon("play"),
+            play = big_play("list-play", "round-play", crate::app::list_playing(s, v), ""),
             shuffle = icon("shuffle"),
             save = if v.kind == "album" {
                 format!(
@@ -874,15 +950,21 @@ fn list_html(s: &State, v: &View) -> String {
     format!(
         r#"<div class="list-head">{cover}<div>
       <div class="list-kind">{kind_label}</div>
-      <h1 class="list-title" style="font-size:{size}px">{title}</h1>
+      <h1 class="list-title" style="font-size:{size}px"{tip}>{title}</h1>
       <div class="list-meta">{sub}{meta_tail}</div>
     </div></div>
     {actions}
     {body}"#,
         size = if v.title.chars().count() > 24 { 40 } else { 60 },
+        tip = full_name_tip(&v.title),
         title = esc(&v.title),
         sub = v.sub_html.clone().unwrap_or_else(|| esc(&v.sub)),
     )
+}
+
+/// A page's big title is cut after two lines: pointing at it says the whole name.
+fn full_name_tip(title: &str) -> String {
+    if title.is_empty() { String::new() } else { format!(r#" title="{}""#, esc(title)) }
 }
 
 pub fn card_html2(c: &Card) -> String {
@@ -909,11 +991,22 @@ fn search_html(s: &State, v: &View) -> String {
         .iter()
         .map(|(k, l)| format!(r#"<button class="chip {}" data-tab="{k}">{l}</button>"#, if v.tab == *k { "active" } else { "" }))
         .collect();
+    // a tab that has nothing of its kind, while another one has something
+    let none = |what: &str| format!(r#"<div class="empty small">no {what} found for "{}"</div>"#, esc(&v.q));
+    let found_none = |r: &SearchResults| r.tracks.is_empty() && r.artists.is_empty() && r.albums.is_empty();
+    // While the next answer is on its way (the user types on) the results of the
+    // query before stay, dimmed: `stale`. The loading star shows only when there
+    // is nothing to keep.
+    let stale = v.loading && v.error.is_none() && v.results.as_ref().is_some_and(|r| !found_none(r));
     let body = match &v.results {
+        _ if v.error.is_some() => error_html(v.error.as_deref().unwrap_or_default(), false),
         None => loading(),
-        Some(_) if v.loading => loading(),
-        Some(r) if r.tracks.is_empty() => empty_html(&format!("nothing found for \"{}\"", esc(&v.q))),
+        Some(r) if v.loading && found_none(r) => loading(),
+        Some(r) if found_none(r) => empty_html(&format!("nothing found for \"{}\"", esc(&v.q))),
         Some(r) => match v.tab.as_str() {
+            "songs" if r.tracks.is_empty() => none("songs"),
+            "artists" if r.artists.is_empty() => none("artists"),
+            "albums" if r.albums.is_empty() => none("albums"),
             "songs" => tracks_html(s, &r.tracks, &page_opts(s, v)),
             "artists" => format!(r#"<div class="cards">{}</div>"#, r.artists.iter().map(card_html2).collect::<String>()),
             "albums" => format!(r#"<div class="cards">{}</div>"#, r.albums.iter().map(card_html2).collect::<String>()),
@@ -928,40 +1021,55 @@ fn search_html(s: &State, v: &View) -> String {
                     )
                 });
                 let first4 = &r.tracks[..r.tracks.len().min(4)];
+                // (a query that found only artists or albums has no "Songs" block)
+                let songs = if first4.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        r#"<div class="search-songs"><h2 class="mini-head">Songs</h2>{}</div>"#,
+                        tracks_html(s, first4, &RowOpts { album: false, head: false, ..page_opts(s, v) })
+                    )
+                };
                 format!(
                     r#"<div class="search-top">
         {}
-        <div class="search-songs"><h2 class="mini-head">Songs</h2>{}</div>
+        {songs}
       </div>
       {}
       {}"#,
                     top.unwrap_or_default(),
-                    tracks_html(s, first4, &RowOpts { album: false, head: false, ..page_opts(s, v) }),
                     if r.artists.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Artists"), r.artists.iter().take(6).map(card_html2).collect::<String>()) },
                     if r.albums.is_empty() { String::new() } else { format!(r#"{}<div class="cards">{}</div>"#, section_head("Albums"), r.albums.iter().take(6).map(card_html2).collect::<String>()) },
                 )
             }
         },
     };
-    format!(r#"<div class="search-page"><div class="chips search-tabs">{tabs}{}</div>{body}</div>"#, list_more("these results", "tabs-more"))
+    format!(
+        r#"<div class="search-page{}"><div class="chips search-tabs">{tabs}{}</div>{body}</div>"#,
+        if stale { r#" stale" aria-busy="true"# } else { "" },
+        list_more("these results", "tabs-more")
+    )
 }
 
 fn recent_html(s: &State, v: &View) -> String {
-    let cards = match &v.cards {
-        None => loading(),
-        Some(c) if !c.is_empty() => format!(r#"<div class="cards">{}</div>"#, c.iter().map(card_html2).collect::<String>()),
-        Some(_) => format!(r#"<div class="empty small">{}</div>"#, esc(v.error.as_deref().unwrap_or("nothing yet~"))),
+    let cards = match (&v.cards, &v.error) {
+        // (cards from the last time the page was open stay when Spotify could not
+        // be asked again)
+        (Some(c), _) if !c.is_empty() => format!(r#"<div class="cards">{}</div>"#, c.iter().map(card_html2).collect::<String>()),
+        (_, Some(why)) => error_html(why, true),
+        (None, None) => loading(),
+        (Some(_), None) => r#"<div class="empty small">nothing yet~</div>"#.to_string(),
     };
     let tracks: &[TrackItem] = v.tracks.as_deref().unwrap_or(&[]);
     format!(
-        r#"<div class="list-head"><div class="list-cover recent-art">{}</div><div>
+        r#"<div class="list-head">{}<div>
       <div class="list-kind">history</div>
       <h1 class="list-title">Recently played</h1>
       <div class="list-meta">where you listened lately, on any device</div>
     </div>{}</div>
     {cards}
     {}"#,
-        icon("pie"),
+        drawn_cover("recent-cover", "list-cover", format!(r#"<div class="list-cover recent-art">{}</div>"#, icon("pie"))),
         list_more("your history", "head-more"),
         if tracks.is_empty() { String::new() } else { format!("{}{}", section_head("Songs you played here"), tracks_html(s, tracks, &page_opts(s, v))) }
     )
@@ -998,13 +1106,14 @@ fn queue_html(s: &State, v: &View, n_queued: usize) -> String {
         let pop = if opts.pop { pop_html(t) } else { String::new() };
         let cell = |shown: bool| if shown { "<div></div>" } else { "" };
         format!(
-            r#"{}<div class="tracks now-row{}" style="--cols: {}"><div class="trow playing"><div class="tnum"><span class="n">♪</span></div>
+            r#"{}<div class="tracks now-row{}" style="--cols: {}"><div class="trow playing"><div class="tnum"><span class="n">{}</span></div>
         <div class="tmain"><img src="{}" alt=""><div class="ttext"><div class="tname">{}</div><div class="tartist">{}{}</div>{}</div></div>
         {album}{pop}{}{}
         <div></div><div class="tdur">{}</div><div></div>{}</div></div>"#,
             section_head("Now playing"),
             if opts.tags.is_some() { " tagged" } else { "" },
             grid_cols(&opts),
+            playing_mark(),
             thumb(&t.image, small_thumbs()),
             esc(&t.name),
             explicit_flag(t),
@@ -1024,7 +1133,7 @@ fn queue_html(s: &State, v: &View, n_queued: usize) -> String {
         format!(" · {} queued, {}", queued.len(), fmt_long(total))
     };
     let html = format!(
-        r#"<div class="list-head"><div class="list-cover recent-art">{bookmark}</div><div>
+        r#"<div class="list-head">{cover}<div>
       <div class="list-kind">queue</div><h1 class="list-title">Queue</h1>
       <div class="list-meta">{meta}</div>
     </div>{more}</div>
@@ -1032,7 +1141,7 @@ fn queue_html(s: &State, v: &View, n_queued: usize) -> String {
     {queued}
     {rest}
     {empty}"#,
-        bookmark = icon("bookmark"),
+        cover = drawn_cover("queue-cover", "list-cover", format!(r#"<div class="list-cover recent-art">{}</div>"#, icon("bookmark"))),
         more = list_more("the queue", "head-more"),
         meta = match &s.active_device_name {
             Some(n) => format!("playing on {}{queued_meta}", esc(n)),
@@ -1065,6 +1174,9 @@ fn queue_html(s: &State, v: &View, n_queued: usize) -> String {
 }
 
 fn artist_html(s: &State, v: &View) -> String {
+    if let Some(why) = &v.error {
+        return error_html(why, false);
+    }
     if v.loading {
         return loading();
     }
@@ -1096,7 +1208,7 @@ fn artist_html(s: &State, v: &View) -> String {
     format!(
         r#"<div class="list-head artist-head"><img class="list-cover artist-cover" src="{img}" alt=""><div>
       <div class="list-kind">artist</div>
-      <h1 class="list-title" style="font-size:{size}px">{title}</h1>
+      <h1 class="list-title" style="font-size:{size}px"{tip}>{title}</h1>
       <div class="list-meta">{meta}</div>
     </div></div>
     <div class="list-actions">
@@ -1110,16 +1222,16 @@ fn artist_html(s: &State, v: &View) -> String {
     {singles}"#,
         img = v.image.as_deref().filter(|i| !i.is_empty()).map(esc).unwrap_or_else(|| NO_ARTIST.into()),
         size = if v.title.chars().count() > 24 { 40 } else { 60 },
+        tip = full_name_tip(&v.title),
         title = esc(&v.title),
         meta = meta.join(" · "),
         play = if v.top.is_empty() {
             String::new()
         } else {
             format!(
-                r#"<button class="round-play" id="list-play" title="play {}">{}</button>
+                r#"{}
       <button class="icon-btn" id="list-shuffle" title="shuffle play">{}</button>"#,
-                esc(&v.title),
-                icon("play"),
+                big_play("list-play", "round-play", crate::app::list_playing(s, v), &v.title),
                 icon("shuffle")
             )
         },

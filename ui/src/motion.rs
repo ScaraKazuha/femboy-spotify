@@ -3,6 +3,11 @@
 //! banner's stars twinkling; with "pretty lyrics" on, the lyrics page's blurred
 //! cover drifting, its line filling up as it is sung and its interludes' marks; and,
 //! while the full view is open, its blurred cover drifting and its record turning.
+//! Also what is stepped picture by picture once the owner has drawn it (the frames
+//! are counted when the app is built, see `Drawn`): the playing row's equalizer and
+//! the buddy blinking, dancing and sleeping. And two things behind switches: the
+//! side panel's cover turning (the snippet "spinning cover") and the cursor pet's
+//! steps (pet.rs).
 //!
 //! They used to be endless CSS animations. Those redraw at the screen's refresh rate
 //! (240 times a second on a 240 Hz screen) for as long as they run, which kept
@@ -47,9 +52,40 @@ struct Chrome {
     ears: Vec<Ear>,
     /// the groups in a twitch right now (their ears carry the class `twitch`)
     twitching: [bool; 3],
+    /// which of the frame animations were drawn (counted once, in `start`)
+    drawn: Drawn,
     /// "the user asked Windows for less motion", asked once and kept
     reduced: Option<MediaQueryList>,
 }
+
+/// The frame animations the owner drew, of the things this file moves. Their
+/// pictures are counted when the app is built (icons::frames), so nothing is asked
+/// of the page: an animation that was not drawn costs one `false` here.
+#[derive(Clone, Copy, Default)]
+struct Drawn {
+    /// the playing row's equalizer: art/icons/eq-1.png to eq-4.png
+    eq: bool,
+    /// the buddy blinks: buddy-blink-1.png to -3.png
+    blink: bool,
+    /// the buddy dances: how many of buddy-dance-1.png to -6.png (4 or more, else 0)
+    dance: usize,
+    /// the buddy sleeps: how many of buddy-sleep-1.png to -3.png (2 or more, else 0)
+    sleep: usize,
+}
+
+/// What the buddy's pictures need to remember between frames.
+#[derive(Default)]
+struct BuddyPics {
+    /// when the music was last found stopped (s; 0 while it plays)
+    still_since: f64,
+    /// when the next blink starts (s; 0: not planned yet)
+    blink_at: f64,
+    /// the picture written last ("": the usual one, as the page came)
+    last: String,
+}
+
+/// The buddy as the page comes with it.
+const BUDDY_REST: &str = "art/headphones.png";
 
 /// What pages and dialogs draw anew, as of the last look.
 #[derive(Default)]
@@ -64,6 +100,10 @@ struct Found {
     lyrics: Option<Lyrics>,
     /// what moves in the full view (fad.rs), while it is open
     fad: Option<Fad>,
+    /// the little equalizer of the playing row, while one is on screen
+    eq: Option<Element>,
+    /// the side panel's cover, while the snippet "spinning cover" turns it
+    spin: Option<Element>,
 }
 
 /// What moves in the full view.
@@ -113,6 +153,46 @@ thread_local! {
     static FAD: Cell<bool> = const { Cell::new(false) };
     /// the window is the mini player or the lyrics strip (kept here like `LITE`)
     static STRIP: Cell<bool> = const { Cell::new(false) };
+    /// the snippet "spinning cover" is on (kept here like `LITE`), and how far
+    /// the cover has turned (degrees)
+    static SPIN: Cell<bool> = const { Cell::new(false) };
+    static SPIN_ANGLE: Cell<f64> = const { Cell::new(0.0) };
+    /// the cursor pet is on (the extension "pet", kept here like `LITE`): pet.rs
+    /// is asked for a step 15 times a second
+    static PET: Cell<bool> = const { Cell::new(false) };
+    /// the sleep timer stopped the music: the buddy sleeps until it plays again
+    static ASLEEP: Cell<bool> = const { Cell::new(false) };
+    static BUDDY: RefCell<BuddyPics> = RefCell::default();
+}
+
+/// The snippet "spinning cover" on / off (snippets.rs says so, and `start`): the
+/// side panel's cover is round while it is on, and stands straight again after.
+pub fn set_spin(on: bool) {
+    SPIN.with(|s| s.set(on));
+    if let Some(cover) = try_el("right-cover") {
+        toggle(&cover, "spin", on);
+        if let Some(pic) = query(&cover, "img").filter(|_| !on) {
+            set(&pic, "transform", "");
+        }
+    }
+    look_again();
+}
+
+/// The cursor pet on / off (pet.rs says so).
+pub fn set_pet(on: bool) {
+    PET.with(|p| p.set(on));
+}
+
+/// The sleep timer has stopped the music (app.rs says so): the buddy goes to
+/// sleep at once, if its sleeping pictures were drawn.
+pub fn set_asleep() {
+    ASLEEP.with(|a| a.set(true));
+}
+
+/// Nothing extra should move: Lite mode is on, or the user asked Windows for
+/// less motion.
+pub fn calm() -> bool {
+    LITE.with(|l| l.get()) || CHROME.with(|c| c.borrow().as_ref().is_some_and(|c| c.reduced.as_ref().is_some_and(|q| q.matches())))
 }
 
 /// The full view opened or closed (fad.rs says so).
@@ -201,10 +281,20 @@ pub fn look_again() {
 /// page says about them (an open dialog, a dot that is not hidden) instead of
 /// measuring every one. The Spotify look shows no stars and no loading star; Lite
 /// mode hides the stars.
-fn look(plain: bool, lite: bool) -> Found {
+fn look(plain: bool, lite: bool, drawn: Drawn) -> Found {
     // (what is in the main panel is behind the full view, or not in a strip's window)
     let covered = covered();
+    // the drawn equalizer of the row that plays: the first one on the page (its
+    // frames are loaded when one is first seen)
+    let eq = if drawn.eq && !plain && !lite && !covered { query(&main_el(), ".trow.playing img.eq") } else { None };
+    if eq.is_some() {
+        crate::icons::preload_frames("eq", 4);
+    }
+    // the cover that turns, while the side panel is shown
+    let spin = SPIN.with(|s| s.get()) && !covered && !has_class(&el("app"), "no-right");
     Found {
+        eq,
+        spin: if spin { try_el("right-cover").and_then(|c| query(&c, "img")) } else { None },
         beating: doc_query_all(if covered { ".overlay:not(.hidden) .login-heart" } else { ".overlay:not(.hidden) .login-heart, .bell-dot:not(.hidden)" }),
         hopping: if plain || covered { Vec::new() } else { doc_query_all(".loading-art") },
         stars: if plain || lite || covered { Vec::new() } else { doc_query_all(".hero-deco .s") },
@@ -366,12 +456,13 @@ fn frame() {
         if looking {
             LOOK.with(|l| l.set(false));
             // (looked at first, then put away: the look reads what was found before)
-            let found = look(plain, lite);
+            let found = look(plain, lite, c.drawn);
             FOUND.with(|f| *f.borrow_mut() = found);
         }
         FOUND.with(|f| draw_found(&f.borrow(), t));
         // "pretty lyrics" and the full view: 15 times a second, and only while the
-        // lyrics page is found, or the view is open
+        // lyrics page is found, or the view is open. The same for the playing
+        // row's equalizer and the cover that turns
         if n % 2 == 0 {
             FOUND.with(|f| {
                 let mut f = f.borrow_mut();
@@ -381,7 +472,24 @@ fn frame() {
                 if let Some(fad) = f.fad.as_mut() {
                     draw_fad(fad, t, vibing);
                 }
+                if let Some(eq) = &f.eq {
+                    // its four frames in turn, four a second, while the music
+                    // plays; the first one while it does not
+                    let frame = if vibing { (t * 4.0) as usize % 4 + 1 } else { 1 };
+                    show_picture(eq, &crate::icons::frame_src("eq", frame));
+                }
+                if let Some(cover) = f.spin.as_ref().filter(|_| vibing) {
+                    // once round in ten seconds, like a record; it stands where
+                    // it stopped while the music does
+                    let angle = SPIN_ANGLE.with(|a| a.replace((a.get() + 2.4) % 360.0));
+                    set(cover, "transform", &format!("rotate({angle:.1}deg)"));
+                }
             });
+            // the cursor pet takes a step (hidden by style.css in the Spotify look,
+            // in Lite mode and in a strip: it does not move there either)
+            if PET.with(|p| p.get()) && !plain && !lite && !STRIP.with(|s| s.get()) {
+                crate::pet::step(t);
+            }
         }
         if !covered {
             draw_buddy(c, t, vibing, dj, plain);
@@ -437,6 +545,8 @@ fn draw_buddy(c: &Chrome, t: f64, vibing: bool, dj: bool, plain: bool) {
         // straighten it, once
         if !BUDDY_STILL.with(|s| s.replace(true)) {
             set(img, "transform", "");
+            // (and it is its usual picture: a drawn frame is not for this look)
+            buddy_show(img, BUDDY_REST);
         }
     } else {
         BUDDY_STILL.with(|s| s.set(false));
@@ -449,6 +559,11 @@ fn draw_buddy(c: &Chrome, t: f64, vibing: bool, dj: bool, plain: bool) {
             format!("rotate({:.2}deg) translateY({:.2}px)", -3.0 + 6.0 * s, -1.5 * s)
         };
         set(img, "transform", &if pressed { format!("{tf} scale(.9)") } else { tf });
+        // its drawn frames, under the sway: it dances, sleeps and blinks
+        let d = c.drawn;
+        if d.blink || d.dance > 0 || d.sleep > 0 {
+            buddy_show(img, &buddy_picture(d, t, vibing));
+        }
     }
     // the floating ♪ (the ::after reads these)
     if vibing {
@@ -466,6 +581,62 @@ fn draw_buddy(c: &Chrome, t: f64, vibing: bool, dj: bool, plain: bool) {
         if let Some(badge) = &c.onair {
             set(badge, "--onair-o", &format!("{:.2}", 0.35 + 0.65 * swing(t, 2.4)));
         }
+    }
+}
+
+/// Which picture the buddy shows now, of the ones that were drawn: it dances while
+/// the music plays (9 frames a second), sleeps after three minutes without music
+/// or once the sleep timer has stopped it (2 a second), and is its usual self the
+/// rest of the time, with a blink every four to seven seconds.
+fn buddy_picture(d: Drawn, t: f64, vibing: bool) -> String {
+    BUDDY.with(|b| {
+        let mut b = b.borrow_mut();
+        if vibing {
+            // (the music came back: whatever the sleep timer said is over)
+            if b.still_since > 0.0 {
+                ASLEEP.with(|a| a.set(false));
+            }
+            b.still_since = 0.0;
+            if d.dance == 0 {
+                return BUDDY_REST.to_string();
+            }
+            crate::icons::preload_frames("buddy-dance", d.dance);
+            return crate::icons::frame_src("buddy-dance", (t * 9.0) as usize % d.dance + 1);
+        }
+        if b.still_since == 0.0 {
+            b.still_since = t;
+        }
+        if d.sleep > 0 && (ASLEEP.with(|a| a.get()) || t - b.still_since >= 180.0) {
+            crate::icons::preload_frames("buddy-sleep", d.sleep);
+            return crate::icons::frame_src("buddy-sleep", (t * 2.0) as usize % d.sleep + 1);
+        }
+        if d.blink {
+            let since = t - b.blink_at;
+            if b.blink_at == 0.0 || since >= 0.3 {
+                // the blink is over (or none was planned yet): the next one
+                b.blink_at = t + 4.0 + 3.0 * js_sys::Math::random();
+            } else if since >= 0.0 {
+                // its three frames, a tenth of a second each
+                return crate::icons::frame_src("buddy-blink", (since * 10.0) as usize + 1);
+            }
+        }
+        BUDDY_REST.to_string()
+    })
+}
+
+/// Gives the buddy the picture `src`, when it is another one than it shows.
+fn buddy_show(img: &Element, src: &str) {
+    let same = BUDDY.with(|b| {
+        let mut b = b.borrow_mut();
+        // ("": as the page came, which is the usual picture)
+        let same = b.last == src || (b.last.is_empty() && src == BUDDY_REST);
+        if !same {
+            b.last = src.to_string();
+        }
+        same
+    });
+    if !same {
+        let _ = img.set_attribute("src", src);
     }
 }
 
@@ -521,18 +692,40 @@ pub fn start() {
             ears.push(Ear { el, group, right, last: String::new() });
         }
     }
+    // which frame animations were drawn (their pictures are in art/icons)
+    let frames = crate::icons::frames;
+    let drawn = Drawn {
+        eq: frames("eq", 4) == 4,
+        blink: frames("buddy-blink", 3) == 3,
+        dance: Some(frames("buddy-dance", 6)).filter(|n| *n >= 4).unwrap_or(0),
+        sleep: Some(frames("buddy-sleep", 3)).filter(|n| *n >= 2).unwrap_or(0),
+    };
+    // (the buddy's first blink is seconds away: its frames are loaded now)
+    if drawn.blink {
+        crate::icons::preload_frames("buddy-blink", 3);
+    }
+    let buddy_img = buddy.as_ref().and_then(|b| query(b, "img"));
+    // the floating note as a picture, once one is dropped in (art/icons/note.png):
+    // a child of the buddy that style.css moves like the "♪" it stands in for
+    if let Some(b) = buddy.as_ref().filter(|_| crate::icons::has_art("note")) {
+        add_class(b, "drawn-note");
+        let _ = b.insert_adjacent_html("beforeend", r#"<img class="buddy-note" src="art/icons/note.png" alt="" draggable="false">"#);
+    }
     let chrome = Chrome {
-        buddy_img: buddy.as_ref().and_then(|b| query(b, "img")),
+        buddy_img,
         onair: buddy.as_ref().and_then(|b| query(b, ".onair")),
         buddy,
         ears,
         twitching: [false; 3],
+        drawn,
         reduced: window().match_media("(prefers-reduced-motion: reduce)").ok().flatten(),
     };
     CHROME.with(|c| *c.borrow_mut() = Some(chrome));
     // Lite mode as it was left (after this only its switch says so: ext::toggled)
     set_lite(st(|s| s.ext.contains("lite")));
     set_pretty(st(|s| s.ext.contains("pretty-lyrics")));
+    // the snippet "spinning cover" as it was left (after this, snippets.rs says so)
+    set_spin(st(|s| crate::snippets::is_on(s, "spin-cover")));
 
     // no frames while nobody can see them (the window is minimized, or the page is in
     // a browser tab in the background); back on screen everything is drawn at once
