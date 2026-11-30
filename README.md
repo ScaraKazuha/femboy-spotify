@@ -28,6 +28,33 @@ A cute, pastel-pink Spotify client written in Rust. ✧
   The moon / sun button in the top bar
 - bonus: a terminal version (`femboy-spotify-tui`) for terminal lovers
 
+### Femboy Workspace ♡ (what Spicetify does, built in)
+
+The settings page (the little one with the pencil in the sidebar; "Customize" in the Spotify look).
+Everything on it is a switch: what is off costs nothing.
+
+- **themes**: pastel palettes, a colour editor, Spicetify's `color.ini` in and out, the accent colour
+  can follow the cover that plays
+- **snippets and your own CSS** (checked before it is used: nothing in it can load from the internet),
+  **backup, restore and reset**, a safe mode (`Ctrl+Shift+U`) if a tweak breaks the look
+- **layout**: which buttons the sidebar has and in which order, pinned playlists, what the home page shows.
+  The line between the buttons and the playlists is a slider: drag it up for more playlists
+- **keyboard**: every shortcut can be changed (`?` shows them all), a command palette (`Ctrl+K`),
+  hint keys (`F`) to click anything without the mouse
+- **playback extras**: skip explicit songs or podcast episodes, a trash bin for songs and artists you never
+  want to hear, Shuffle+, an A-B loop, bookmarks (pages, songs, moments in a song), shy mode
+  (nothing is remembered), a now-playing file for OBS, a sleep timer
+- **Lyrics Plus**: letter size, centred lines, a delay per song, copy, lyrics from LRCLIB when Spotify has none,
+  pretty lyrics, Latin letters under Korean and Japanese lines
+- **big views**: a full view of what plays (`F11`), the window as a mini player (`Ctrl+M`) or as a strip of lyrics
+  that stays on top
+- **playlist and queue tools**: copy a playlist, save any page as a playlist, remove duplicates, play next,
+  take songs out of the queue, select several songs at once, sort by popularity, year, your plays or your rating
+- **stats** counted on your computer (top songs and artists, when you listen), **song info**, **heart ratings**,
+  a **New releases** page from the artists you follow, optional scrobbling to ListenBrainz
+- the headphones buddy dances while music plays, talks while DJ X is on air, blinks, yawns and falls asleep;
+  an optional cursor pet
+
 ## Requirements
 
 - **Spotify Premium** account
