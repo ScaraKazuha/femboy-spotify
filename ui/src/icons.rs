@@ -386,7 +386,9 @@ pub fn set_icon(el: &Element, name: &str) {
         let _ = el.insert_adjacent_html("afterbegin", &icon_for(el, name));
         return;
     };
-    if !el.has_attribute("data-art") {
+    // (the Spotify look's icons do not fade into each other: without that animation
+    // the old one would stay beside the new one until its timer took it away)
+    if !el.has_attribute("data-art") || plain() {
         old.set_outer_html(&icon_for(el, name));
         return;
     }

@@ -320,7 +320,7 @@ fn extensions_html(s: &State) -> String {
         r#"{}<div class="cz-list">{main}{}</div>{}"#,
         section_head("Extensions"),
         crate::fad::options_html(&s.fad),
-        if labs.is_empty() { String::new() } else { format!(r#"{}<div class="cz-list">{labs}</div>"#, section_head("Labs ♡")) },
+        if labs.is_empty() { String::new() } else { format!(r#"{}<div class="cz-list">{labs}</div>"#, section_head(if plain() { "Labs" } else { "Labs ♡" })) },
     )
 }
 

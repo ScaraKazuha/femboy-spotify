@@ -308,13 +308,23 @@ img { display: block; }
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+  /* (with every optional page switched on in a low window there is not room for all
+     the buttons: the playlists give way first (.side-thumbs), then this box scrolls,
+     so the logout ribbon never leaves the panel) */
+  flex-shrink: 1;
+  min-height: 62px;
   overflow: hidden;
+  scrollbar-width: none;
   padding: 6px 0;
   margin: -6px 0;
   /* let go, the line glides to the nearest whole button */
   transition: max-height .2s cubic-bezier(.2, .8, .3, 1);
 }
 .side-top.drag { transition: none; }
+/* (it scrolls only while the slider covers nothing: what the slider covers stays covered) */
+.side-top:not([style*="max-height"]) { overflow-y: auto; }
+.side-top::-webkit-scrollbar { display: none; }
+.side-thumbs { flex-shrink: 1000; }
 /* a covered button is not there for the keyboard either */
 .side-btn.cut { opacity: 0; visibility: hidden; transition: opacity .15s, visibility 0s .15s; }
 @media (prefers-reduced-motion: reduce) { .side-top { transition: none; } }
@@ -1485,7 +1495,9 @@ button:active { transition-duration: .12s; }
   z-index: 900;
   min-width: 240px;
   max-width: 340px;
-  max-height: min(70vh, 520px);
+  /* (as tall as the window lets it: a song's menu has more than a dozen entries now,
+     and menu.rs keeps it inside the window) */
+  max-height: calc(100vh - 16px);
   overflow-y: auto;
   padding: 6px;
   border-radius: var(--r-lg);
@@ -1746,6 +1758,9 @@ img.cover-placeholder { width: 100%; height: 100%; }
 [data-theme="dark"] .trow:hover .tmore .ico.art,
 [data-theme="dark"] .trow:focus-within .tmore .ico.art,
 [data-theme="dark"] .trow.menu-open .tmore .ico.art { filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--plum) 55%, transparent)); }
+/* (the same rim for the icons in the settings page's rows and the command palette) */
+[data-theme="dark"] .cz-row .ico.art,
+[data-theme="dark"] .pal-row .ico.art { filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--plum) 55%, transparent)); }
 [data-theme="dark"] .side-btn.active > .ico.art,
 [data-theme="dark"] .icon-btn.active > .ico.art { filter: drop-shadow(0 0 6px rgba(var(--glow-rgb), .8)); }
 
@@ -2593,6 +2608,9 @@ kbd {
 .rmark.half::after { content: "♥"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--pink-2); clip-path: inset(0 50% 0 0); }
 .rmark.art::before, .rmark.art::after { content: none; }
 .rmark > img { width: 20px; height: 20px; object-fit: contain; }
+/* the dark look: the drawn hearts have dark outlines, so they get a light rim (an
+   empty one would be all but invisible) */
+[data-theme="dark"] .rmark.art > img { filter: drop-shadow(0 0 1px color-mix(in srgb, var(--plum) 85%, transparent)) drop-shadow(0 0 1.5px color-mix(in srgb, var(--plum) 55%, transparent)); }
 .rmark:hover { transform: scale(1.2); }
 /* the mark that was just clicked pops once (the same pop a liked mark makes) */
 .rmark.pop { animation: art-in .42s var(--spring) both; }
