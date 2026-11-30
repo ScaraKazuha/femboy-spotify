@@ -4,7 +4,13 @@ A cute, pastel-pink Spotify client written in Rust. ✧
 
 ![femboy spotify](docs/screenshot.png)
 
-*(screenshot from demo mode: with your account you see your real playlists and album covers)*
+| | |
+|---|---|
+| ![Femboy Workspace: looks and palettes](docs/shots/workspace.jpg) Femboy Workspace ♡ (the settings) | ![the dark look](docs/shots/dark.jpg) the dark look |
+| ![a playlist](docs/shots/playlist.jpg) a playlist | ![the full view](docs/shots/full-view.jpg) the full view (`F11`) |
+| ![lyrics](docs/shots/lyrics.jpg) lyrics | ![the Spotify look](docs/shots/spotify-look.jpg) Spotify (for normies) |
+
+*(screenshots from demo mode: with your account you see your real playlists and album covers)*
 
 ## Features
 
