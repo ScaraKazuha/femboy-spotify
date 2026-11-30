@@ -607,6 +607,12 @@ fn on_key(e: Event) {
     }
     // (a modifier by itself, or a key no shortcut can use)
     let Some(combo) = keys::combo_of(k) else { return };
+    // a key that is held down neither answers the Shortcuts tab nor types the
+    // letter of a hint tag again (holding F would type "FF" and click a tag)
+    if k.repeat() && (keys::capturing() || hints::active()) {
+        e.prevent_default();
+        return;
+    }
     // the Shortcuts tab waits for an action's new key: this is it
     if keys::capturing() {
         e.prevent_default();
@@ -624,8 +630,10 @@ fn on_key(e: Event) {
     // (When two are open, the one drawn on top is the one that is later in the page.)
     if let Some(open) = doc_query_all(r#".overlay:not(.hidden):not([data-keys="pass"])"#).pop() {
         // (the palette's and the cheat sheet's own keys also close them again; not
-        // while the key that opened them is still held down)
-        let own_key = !k.repeat() && matches!((open.id().as_str(), action), ("palette", Some("palette")) | ("cheats", Some("cheats")));
+        // while the key that opened them is still held down, and in the palette's
+        // field only when the key cannot type a character there)
+        let types = event_element(&e).filter(is_field).is_some() && !k.ctrl_key() && !k.alt_key();
+        let own_key = !k.repeat() && !types && matches!((open.id().as_str(), action), ("palette", Some("palette")) | ("cheats", Some("cheats")));
         if code == "Escape" || own_key {
             e.prevent_default();
             escape_overlay(&open);
@@ -640,7 +648,9 @@ fn on_key(e: Event) {
     if let Some(field) = event_element(&e).filter(is_field) {
         if code == "Escape" {
             let _ = field.unchecked_ref::<HtmlElement>().blur();
-        } else if action == Some("palette") {
+        } else if action == Some("palette") && (k.ctrl_key() || k.alt_key()) {
+            // (only a key that cannot type a character: a palette moved to ";" or
+            // "P" must still let those be typed)
             e.prevent_default();
             if !k.repeat() {
                 palette::open();
