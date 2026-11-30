@@ -14,7 +14,7 @@ use librespot::metadata::{Album as LsAlbum, Artist as LsArtist, Lyrics, Metadata
 use librespot::protocol::{
     extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery},
     extension_kind::ExtensionKind,
-    metadata::Track as TrackProto,
+    metadata::{Album as AlbumProto, Track as TrackProto},
     playlist4_external::{
         Add, ChangeInfo, CreateListReply, Delta, Item, ListAttributes, ListAttributesPartialState, ListChanges,
         ListUpdateRequest, Op, Rem, SelectedListContent, UpdateListAttributes, op,
@@ -22,7 +22,7 @@ use librespot::protocol::{
 };
 use protobuf::{EnumOrUnknown, Message, MessageField};
 use reqwest::Method;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::auth::Login;
@@ -162,6 +162,246 @@ pub struct LyricsData {
 /// alpha is dropped.
 pub fn argb_hex(c: i32) -> String {
     format!("#{:06x}", (c as u32) & 0xFF_FFFF)
+}
+
+/// What "Song info" shows of a song beyond what its row has.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct TrackDetails {
+    /// Spotify's own 0..=100
+    pub popularity: i32,
+    pub explicit: bool,
+    pub has_lyrics: bool,
+    /// its place on the disc, and which disc
+    pub number: i32,
+    pub disc: i32,
+    /// "2024-05-17", "2024-05" or "2024": as exact as Spotify has it ("" when it has none)
+    pub release_date: String,
+    pub label: String,
+    pub isrc: String,
+    pub duration_ms: u64,
+}
+
+/// One new album or single of an artist you follow.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct ReleaseCard {
+    pub uri: String,
+    pub name: String,
+    pub artist: String,
+    pub artist_uri: String,
+    /// "album" or "single" (EPs are singles, as on an artist's page)
+    pub kind: String,
+    /// the day it came out (that day's midnight, UTC, in ms since 1970)
+    pub date_ms: i64,
+    /// false: Spotify does not have the day (`date_ms` is then the first of its
+    /// month or of its year)
+    pub precise: bool,
+    pub image: Option<String>,
+    /// when this app first saw it: what the sidebar's dot goes by
+    pub first_seen_ms: i64,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Releases {
+    pub cards: Vec<ReleaseCard>,
+    /// when Spotify was last asked (0: never)
+    pub fetched_ms: i64,
+    /// that time the asking was stopped early: some releases are missing
+    pub partial: bool,
+}
+
+/// An album as releases.json remembers it. One that came out long ago keeps only
+/// its date: it is in the file so that it is not asked for again.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+struct SeenAlbum {
+    date_ms: i64,
+    precise: bool,
+    // (what is empty is not written: most of the file is albums that keep only
+    // their date)
+    #[serde(skip_serializing_if = "String::is_empty")]
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image: Option<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    kind: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    artist: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    artist_uri: String,
+    first_seen_ms: i64,
+}
+
+/// releases.json in the data folder: every album and single of the followed
+/// artists that was looked at once, by its uri.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ReleaseCache {
+    fetched_ms: i64,
+    partial: bool,
+    albums: HashMap<String, SeenAlbum>,
+}
+
+const DAY_MS: i64 = 86_400_000;
+/// "normal" does not ask Spotify again while the last answer is younger than this.
+const RELEASES_FRESH_MS: i64 = 6 * 3600 * 1000;
+/// How many followed artists are asked about, and how many albums and how many
+/// singles of each (the same 40 an artist's page shows).
+const RELEASE_ARTISTS_MAX: usize = 300;
+const RELEASE_HEADS_MAX: usize = 40;
+/// Requests that fail one after the other before the asking stops (the session is
+/// being rate limited, and the library needs the same session).
+const RELEASE_ERRORS_MAX: u32 = 3;
+/// The most cards one answer holds.
+const RELEASE_CARDS_MAX: usize = 300;
+/// An album older than this keeps only its date in the file (no page lists it).
+const RELEASE_FACTS_DAYS: i64 = 400;
+/// While releases are looked up, what was found so far is written to the file
+/// this often: a first run takes minutes, and the app may be closed in the middle.
+const RELEASE_SAVE_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// one fetch at a time: a second one waits, and then finds the answer of the first
+static RELEASES_FETCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
+/// The date of a day counted from 1 January 1970 (the usual "civil from days" sums).
+pub fn date_of_day(day: i64) -> (i64, u32, u32) {
+    let z = day + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    (yoe + era * 400 + i64::from(m <= 2), m as u32, d as u32)
+}
+
+/// The other way round: the day a date is, counted from 1 January 1970.
+pub fn day_of_date(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let mp = (i64::from(month) + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn releases_path() -> std::path::PathBuf {
+    crate::auth::data_dir().join("releases.json")
+}
+
+/// What releases.json holds (nothing yet, or a file that does not read: an empty one).
+fn read_release_cache() -> ReleaseCache {
+    std::fs::read(releases_path()).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+/// Written through a temp file, so a crash never leaves half of it.
+fn write_release_cache(cache: &ReleaseCache) -> Result<()> {
+    let path = releases_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, serde_json::to_vec(cache)?)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+/// The cards of what came out in the last `days` days, newest first. A release
+/// Spotify does not have the day of is listed while its year is the current one
+/// and this app first saw it within those days (it may be months old otherwise).
+fn release_cards(cache: &ReleaseCache, days: u32, now: i64) -> Vec<ReleaseCard> {
+    let since = now - i64::from(days) * DAY_MS;
+    let this_year = date_of_day(now.div_euclid(DAY_MS)).0;
+    let listed = |a: &SeenAlbum| {
+        if a.name.is_empty() {
+            false
+        } else if a.precise {
+            // (a day of slack: the date has no time zone, and one set for tomorrow
+            // is out already somewhere)
+            a.date_ms >= since - DAY_MS && a.date_ms <= now + DAY_MS
+        } else {
+            date_of_day(a.date_ms.div_euclid(DAY_MS)).0 == this_year && a.first_seen_ms >= since
+        }
+    };
+    let mut cards: Vec<ReleaseCard> = cache
+        .albums
+        .iter()
+        .filter(|(_, a)| listed(a))
+        .map(|(uri, a)| ReleaseCard {
+            uri: uri.clone(),
+            name: a.name.clone(),
+            artist: a.artist.clone(),
+            artist_uri: a.artist_uri.clone(),
+            kind: a.kind.clone(),
+            date_ms: a.date_ms,
+            precise: a.precise,
+            image: a.image.clone(),
+            first_seen_ms: a.first_seen_ms,
+        })
+        .collect();
+    cards.sort_by(|a, b| b.precise.cmp(&a.precise).then(b.date_ms.cmp(&a.date_ms)).then_with(|| a.uri.cmp(&b.uri)));
+    cards.truncate(RELEASE_CARDS_MAX);
+    cards
+}
+
+fn releases_of(cache: &ReleaseCache, days: u32, now: i64) -> Releases {
+    Releases { cards: release_cards(cache, days, now), fetched_ms: cache.fetched_ms, partial: cache.partial }
+}
+
+/// The new releases as they were found last time. Never asks Spotify (and needs no
+/// login): the sidebar's dot is worked out from this at every start.
+pub fn cached_releases(days: u32) -> Releases {
+    releases_of(&read_release_cache(), days, now_ms())
+}
+
+/// A release as its artist lists it: the first version of an album or a single.
+#[derive(Clone)]
+struct ReleaseHead {
+    uri: String,
+    id: SpotifyUri,
+    /// "album" | "single"
+    kind: &'static str,
+    artist: String,
+    artist_uri: String,
+}
+
+/// What an album's own metadata says. Read from Spotify's answer as it came: the
+/// library's `Album` fills a missing month or day with 1, and whether they were
+/// there is what tells a full date from a bare year.
+struct AlbumFacts {
+    name: String,
+    label: String,
+    year: i32,
+    month: Option<u32>,
+    day: Option<u32>,
+    /// the ~300 px cover
+    image: Option<String>,
+}
+
+impl AlbumFacts {
+    /// "2024-05-17", "2024-05" or "2024" ("" without a year).
+    fn date_text(&self) -> String {
+        match (self.year, self.month, self.day) {
+            (y, _, _) if y <= 0 => String::new(),
+            (y, Some(m), Some(d)) => format!("{y:04}-{m:02}-{d:02}"),
+            (y, Some(m), None) => format!("{y:04}-{m:02}"),
+            (y, None, _) => format!("{y:04}"),
+        }
+    }
+
+    /// (midnight of its day in ms since 1970, is the day known?). A date without
+    /// its day counts from the first of the month or of the year.
+    fn date_ms(&self) -> (i64, bool) {
+        if self.year <= 0 {
+            return (0, false);
+        }
+        let day = day_of_date(i64::from(self.year), self.month.unwrap_or(1), self.day.unwrap_or(1));
+        (day * DAY_MS, self.month.is_some() && self.day.is_some())
+    }
 }
 
 #[derive(Clone)]
@@ -837,6 +1077,193 @@ impl Api {
         })
     }
 
+    /// An album's name, label, date and cover, from its own metadata.
+    async fn album_facts(&self, id: &SpotifyUri) -> Result<AlbumFacts> {
+        let bytes = LsAlbum::request(&self.session, id).await.map_err(|e| anyhow!("could not load the album: {e}"))?;
+        let al = AlbumProto::parse_from_bytes(&bytes)?;
+        let date = al.date.get_or_default();
+        let part = |has: bool, v: i32, max: i32| (has && (1..=max).contains(&v)).then_some(v as u32);
+        let month = part(date.has_month(), date.month(), 12);
+        let covers: librespot::metadata::image::Images = al.cover_group.get_or_default().into();
+        let cover_300 = covers.0.iter().find(|c| c.width == 300).and_then(|c| c.id.to_base16().ok()).map(|h| image_url(&h));
+        Ok(AlbumFacts {
+            name: al.name().to_string(),
+            label: al.label().to_string(),
+            year: if date.has_year() { date.year() } else { 0 },
+            month,
+            // (a day without its month says nothing)
+            day: month.and(part(date.has_day(), date.day(), 31)),
+            image: cover_300.or_else(|| best_image(&covers)),
+        })
+    }
+
+    /// The facts "Song info" lists: the song's own metadata, and from its album
+    /// the day it came out and the label.
+    pub async fn track_details(&self, uri: &str) -> Result<TrackDetails> {
+        if !uri.starts_with("spotify:track:") {
+            return Err(anyhow!("not a song: {uri}"));
+        }
+        let id = SpotifyUri::from_uri(uri).map_err(|e| anyhow!("bad song: {e}"))?;
+        let t = LsTrack::get(&self.session, &id).await.map_err(|e| anyhow!("could not load the song: {e}"))?;
+        // (when the album cannot be asked: the copy of it inside the song has the
+        // year and, most of the time, the label)
+        let (release_date, label) = match self.album_facts(&t.album.id).await {
+            Ok(al) => (al.date_text(), al.label),
+            Err(_) => (Some(t.album.date.year()).filter(|y| *y > 1).map(|y| y.to_string()).unwrap_or_default(), t.album.label.clone()),
+        };
+        let isrc = t.external_ids.iter().find(|x| x.external_type.eq_ignore_ascii_case("isrc")).map(|x| x.id.clone());
+        Ok(TrackDetails {
+            popularity: t.popularity,
+            explicit: t.is_explicit,
+            has_lyrics: t.has_lyrics,
+            number: t.number,
+            disc: t.disc_number,
+            release_date,
+            label,
+            isrc: isrc.unwrap_or_default(),
+            duration_ms: t.duration.max(0) as u64,
+        })
+    }
+
+    /// The new albums and singles of the artists you follow, from the last `days`
+    /// days. Unless `force`, an answer younger than six hours is given again
+    /// without asking Spotify.
+    ///
+    /// Asking means: the followed artists, each artist's metadata (four at a time),
+    /// and the metadata of every album and single of theirs that releases.json does
+    /// not know yet. So only the first run is heavy (about one request per artist
+    /// and one per release); later runs ask for the artists and for what is new.
+    /// All of an artist's releases are looked at, up to 40 albums and 40 singles:
+    /// Spotify does not list them newest first, so a shorter cut would miss some.
+    ///
+    /// After three requests in a row failed (the session is being rate limited,
+    /// say) the asking stops and what is there is the answer, marked `partial`.
+    /// `progress` is told (requests answered, requests in all) on the way.
+    pub async fn new_releases(&self, days: u32, force: bool, progress: impl Fn(usize, usize) + Send) -> Result<Releases> {
+        let _one_at_a_time = RELEASES_FETCH.lock().await;
+        let now = now_ms();
+        let mut cache = read_release_cache();
+        if !force && (0..RELEASES_FRESH_MS).contains(&(now - cache.fetched_ms)) {
+            return Ok(releases_of(&cache, days, now));
+        }
+        let follows = self.collection_set("artist").await?;
+        let artists: Vec<String> = follows.into_iter().filter(|u| u.starts_with("spotify:artist:")).take(RELEASE_ARTISTS_MAX).collect();
+        // (told at most five times a second: a first run answers thousands of requests)
+        let mut told = std::time::Instant::now();
+        let mut tell = |done: usize, total: usize| {
+            if done == total || told.elapsed().as_millis() >= 200 {
+                told = std::time::Instant::now();
+                progress(done, total);
+            }
+        };
+        let (mut failed, mut partial) = (0u32, false);
+        // (an artist that did not answer: their releases are not in `heads`)
+        let mut artist_missing = false;
+
+        // 1) every artist: their name, and the first version of each album and single
+        let n_artists = artists.len();
+        // (the first version of each of their albums and singles)
+        let mut heads: Vec<ReleaseHead> = Vec::new();
+        let mut done = 0;
+        {
+            let session = self.session.clone();
+            let mut asked = std::pin::pin!(
+                stream::iter(artists)
+                    .map(move |uri| {
+                        let session = session.clone();
+                        async move {
+                            let id = SpotifyUri::from_uri(&uri).ok()?;
+                            let a = LsArtist::get(&session, &id).await.ok()?;
+                            Some((uri, a))
+                        }
+                    })
+                    .buffered(4)
+            );
+            while let Some(got) = asked.next().await {
+                done += 1;
+                tell(done, n_artists);
+                let Some((artist_uri, a)) = got else {
+                    artist_missing = true;
+                    failed += 1;
+                    if failed >= RELEASE_ERRORS_MAX {
+                        partial = true;
+                        break;
+                    }
+                    continue;
+                };
+                failed = 0;
+                for (groups, kind) in [(&a.albums, "album"), (&a.singles, "single")] {
+                    for id in groups.0.iter().filter_map(|g| g.0.0.first()).take(RELEASE_HEADS_MAX) {
+                        if let Ok(uri) = id.to_uri() {
+                            heads.push(ReleaseHead { uri, id: id.clone(), kind, artist: a.name.clone(), artist_uri: artist_uri.clone() });
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2) the releases the file does not know yet (one that two artists share is
+        // asked for once)
+        let mut known: std::collections::HashSet<String> = cache.albums.keys().cloned().collect();
+        let unseen: Vec<ReleaseHead> = heads.iter().filter(|h| known.insert(h.uri.clone())).cloned().collect();
+        let total = n_artists + unseen.len();
+        if !partial {
+            let api = self.clone();
+            let mut saved = std::time::Instant::now();
+            let mut asked = std::pin::pin!(
+                stream::iter(unseen)
+                    .map(move |head: ReleaseHead| {
+                        let api = api.clone();
+                        async move { (api.album_facts(&head.id).await.ok(), head) }
+                    })
+                    .buffered(4)
+            );
+            while let Some((facts, head)) = asked.next().await {
+                done += 1;
+                tell(done, total);
+                let Some(facts) = facts else {
+                    failed += 1;
+                    if failed >= RELEASE_ERRORS_MAX {
+                        partial = true;
+                        break;
+                    }
+                    continue;
+                };
+                failed = 0;
+                let (date_ms, precise) = facts.date_ms();
+                // one that is long out keeps only its date: it is never listed
+                let fresh = date_ms >= now - RELEASE_FACTS_DAYS * DAY_MS;
+                let entry = if fresh {
+                    SeenAlbum { date_ms, precise, name: facts.name, image: facts.image, kind: head.kind.to_string(), artist: head.artist, artist_uri: head.artist_uri, first_seen_ms: now }
+                } else {
+                    SeenAlbum { date_ms, precise, first_seen_ms: now, ..Default::default() }
+                };
+                cache.albums.insert(head.uri, entry);
+                // what is found so far is kept (the file still says when Spotify
+                // was last asked to the end, so the next run goes on from here)
+                if saved.elapsed() >= RELEASE_SAVE_EVERY {
+                    saved = std::time::Instant::now();
+                    let _ = write_release_cache(&cache);
+                }
+            }
+        }
+        if !partial && !artist_missing {
+            // every artist answered: what none of them lists any more (an artist
+            // was unfollowed, a release taken down) leaves the file. (Not when one
+            // of them did not answer: their releases would count as new next time.)
+            let listed: std::collections::HashSet<&str> = heads.iter().map(|h| h.uri.as_str()).collect();
+            cache.albums.retain(|uri, _| listed.contains(uri.as_str()));
+        }
+        cache.fetched_ms = now;
+        cache.partial = partial;
+        if let Err(e) = write_release_cache(&cache) {
+            crate::auth::log(&format!("new releases: could not write releases.json: {e:#}"));
+        }
+        let looked_up = done.saturating_sub(n_artists);
+        crate::auth::log(&format!("new releases: {n_artists} artists, {looked_up} releases looked up{}", if partial { ", stopped early" } else { "" }));
+        Ok(releases_of(&cache, days, now))
+    }
+
     /// Adds a track to the end of one of your playlists.
     pub async fn playlist_add(&self, playlist_id: &str, track_uri: &str) -> Result<()> {
         let op = Op {
@@ -1194,6 +1621,63 @@ mod tests {
     fn search_query_encoding() {
         assert_eq!(encode_query("pink sky"), "pink+sky");
         assert_eq!(encode_query("a&b/ü"), "a%26b%2F%C3%BC");
+    }
+
+    #[test]
+    fn dates_become_days_and_back() {
+        assert_eq!(day_of_date(1970, 1, 1), 0);
+        assert_eq!(day_of_date(2024, 2, 29), 19_782);
+        assert_eq!(day_of_date(2025, 12, 31), 20_453);
+        for day in [-800_000, -1, 0, 59, 11_016, 19_782, 19_783, 20_453, 30_000] {
+            let (y, m, d) = date_of_day(day);
+            assert_eq!(day_of_date(y, m, d), day, "{y}-{m}-{d}");
+        }
+    }
+
+    #[test]
+    fn an_album_date_is_as_exact_as_spotify_has_it() {
+        let facts = |year, month, day| AlbumFacts { name: String::new(), label: String::new(), year, month, day, image: None };
+        let full = facts(2024, Some(5), Some(17));
+        assert_eq!((full.date_text().as_str(), full.date_ms()), ("2024-05-17", (day_of_date(2024, 5, 17) * DAY_MS, true)));
+        let month = facts(2024, Some(5), None);
+        assert_eq!((month.date_text().as_str(), month.date_ms()), ("2024-05", (day_of_date(2024, 5, 1) * DAY_MS, false)));
+        let year = facts(2024, None, None);
+        assert_eq!((year.date_text().as_str(), year.date_ms()), ("2024", (day_of_date(2024, 1, 1) * DAY_MS, false)));
+        assert_eq!((facts(0, None, None).date_text().as_str(), facts(0, None, None).date_ms()), ("", (0, false)));
+    }
+
+    #[test]
+    fn only_what_is_new_is_a_release_card() {
+        let now = day_of_date(2026, 11, 30) * DAY_MS + 12 * 3600 * 1000;
+        let album = |date: (i64, u32, u32), precise: bool, seen_days_ago: i64| SeenAlbum {
+            date_ms: day_of_date(date.0, date.1, date.2) * DAY_MS,
+            precise,
+            name: "a name".into(),
+            kind: "single".into(),
+            first_seen_ms: now - seen_days_ago * DAY_MS,
+            ..Default::default()
+        };
+        let mut cache = ReleaseCache::default();
+        let mut put = |uri: &str, a: SeenAlbum| cache.albums.insert(uri.to_string(), a);
+        put("today", album((2026, 11, 30), true, 0));
+        put("last-week", album((2026, 11, 24), true, 3));
+        put("last-month", album((2026, 10, 25), true, 30));
+        put("tomorrow", album((2026, 12, 1), true, 0));
+        put("next-month", album((2026, 12, 25), true, 0));
+        put("long-ago", album((2020, 1, 1), true, 0));
+        // without its day: listed by when it was first seen, and never from another year
+        put("year-new", album((2026, 1, 1), false, 2));
+        put("year-seen-long-ago", album((2026, 1, 1), false, 60));
+        put("last-year", album((2025, 1, 1), false, 0));
+        // one that keeps only its date (see RELEASE_FACTS_DAYS) is never a card
+        put("no-facts", SeenAlbum { name: String::new(), ..album((2026, 11, 29), true, 0) });
+        let uris = |days| release_cards(&cache, days, now).into_iter().map(|c| c.uri).collect::<Vec<_>>();
+        // newest first, the ones without a day last
+        assert_eq!(uris(7), ["tomorrow", "today", "last-week", "year-new"]);
+        assert_eq!(uris(30), ["tomorrow", "today", "last-week", "year-new"]);
+        assert_eq!(uris(90), ["tomorrow", "today", "last-week", "last-month", "year-new", "year-seen-long-ago"]);
+        let today = &release_cards(&cache, 7, now)[1];
+        assert!(today.precise && today.kind == "single" && today.first_seen_ms == now);
     }
 
     #[test]

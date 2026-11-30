@@ -173,6 +173,8 @@ fn checked(name: &str, raw: &str, online: &mut bool) -> Option<String> {
         "ext" => to_string(&tidy_ext(from_str(raw).ok()?, ext_network, online)).ok(),
         // the lyrics page: a size within its limits, one of the two alignments
         "lyrics" => to_string(&from_str::<crate::lyrics::LyricsCfg>(raw).ok()?.fit()).ok(),
+        // the New releases page: one of its three numbers of days, one of its three kinds
+        "releases" => to_string(&from_str::<crate::releases::Cfg>(raw).ok()?.fit()).ok(),
         // the full view: its five switches (anything else in there is not written back)
         "fad" => to_string(&from_str::<crate::fad::FadCfg>(raw).ok()?).ok(),
         // the Shortcuts tab: only actions this app has, only keys it would have written
@@ -320,7 +322,7 @@ pub fn restore(text: String) {
 fn reset(all: bool) {
     spawn(async move {
         let what = if all {
-            "the look, palettes, banner, extensions, snippets, shortcuts, layout and custom CSS go back to stock, and your bin, bookmarks, play history and ratings are deleted. Your login, your volume and everything in your Spotify account stay."
+            "the look, palettes, banner, extensions, snippets, shortcuts, layout and custom CSS go back to stock, and your bin, bookmarks, play history, ratings and a saved ListenBrainz token are deleted. Your login, your volume and everything in your Spotify account stay."
         } else {
             "the look, palettes, banner, extensions, snippets, shortcuts, layout and custom CSS go back to stock. Your login, your volume, everything in your Spotify account and your bin, bookmarks, play history and ratings stay."
         };
@@ -335,6 +337,15 @@ fn reset(all: bool) {
             if let Err(e) = prefs::kv_put(name, &()).await {
                 return toast(format!("couldn't reset: {e}"));
             }
+        }
+        if all {
+            // the ListenBrainz token is a file on the app's side: it goes too
+            if let Err(e) = crate::bridge::invoke_unit("scrobble_token_set", serde_json::json!({ "token": "" })).await {
+                return toast(format!("couldn't reset: {e}"));
+            }
+            // (and the song that plays is not written into the play history that
+            // was just deleted when the page is left below)
+            crate::stats::forget_open();
         }
         for name in prefs::KEYS.iter().filter(|k| !NOT_RESET.contains(*k)) {
             store_remove(name);

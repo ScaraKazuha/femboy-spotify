@@ -2543,3 +2543,116 @@ kbd {
 [data-mode] .ask-card h2 { margin: 0 0 4px; font-size: 16px; }
 [data-look="spotify"][data-mode] .play-btn { width: 38px; height: 38px; }
 [data-look="spotify"][data-mode] .mini-bar .icon-btn:hover { color: #fff; }
+
+/* ───────── stats, song info, heart ratings, new releases (src/stats.rs, src/releases.rs) ───────── */
+
+/* "heart ratings": five marks to click, in a song row's own cell and under the name
+   of the song that plays. A mark is a drawn heart when the pictures are dropped in
+   (art/icons/rate-0.png, rate-half.png, rate-1.png: the mark then has the class
+   "art"), else one of these signs; half a heart is a full one cut in two over an
+   empty one */
+.trate { display: flex; align-items: center; gap: 3px; }
+.rmark { position: relative; flex: 0 0 20px; width: 20px; height: 20px; display: grid; place-items: center; padding: 0; font-size: 20px; line-height: 1; color: var(--line-strong); }
+.rmark::before { content: "♡"; }
+.rmark.on::before { content: "♥"; color: var(--pink-2); }
+.rmark.half::after { content: "♥"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--pink-2); clip-path: inset(0 50% 0 0); }
+.rmark.art::before, .rmark.art::after { content: none; }
+.rmark > img { width: 20px; height: 20px; object-fit: contain; }
+.rmark:hover { transform: scale(1.2); }
+/* the mark that was just clicked pops once (the same pop a liked mark makes) */
+.rmark.pop { animation: art-in .42s var(--spring) both; }
+.now-rate { margin-top: 8px; gap: 4px; }
+.now-rate .rmark { flex-basis: 26px; width: 26px; height: 26px; font-size: 24px; }
+.now-rate .rmark > img { width: 26px; height: 26px; }
+/* the Spotify look: stars, and its green */
+[data-look="spotify"] .rmark { color: #6a6a6a; }
+[data-look="spotify"] .rmark::before { content: "☆"; }
+[data-look="spotify"] .rmark.on::before, [data-look="spotify"] .rmark.half::after { content: "★"; color: #1ed760; }
+@media (prefers-reduced-motion: reduce) {
+  .rmark.pop { animation-duration: 1ms; }
+}
+
+/* a sidebar button with something new behind it (New releases): a dot that stands still */
+.side-btn { position: relative; }
+.side-btn.has-dot::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--pink-2);
+  box-shadow: 0 0 0 2px var(--panel-solid);
+}
+[data-look="spotify"] .side-btn.has-dot::after { background: #1ed760; box-shadow: 0 0 0 2px #121212; }
+
+/* the Stats page: a few big numbers, top lists side by side, bar charts made of boxes */
+.st-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; padding: 0 36px 8px; }
+.st-total { display: flex; flex-direction: column; gap: 2px; padding: 14px 18px; border-radius: var(--r-md); border: 2px solid var(--line); background: color-mix(in srgb, var(--surface-hi) 60%, transparent); }
+.st-total b { font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.st-total span { color: var(--plum-soft); font-size: 14px; }
+.st-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.st-two > div > .mini-head { margin: 14px 36px 12px; }
+@media (max-width: 1250px) {
+  .st-two { grid-template-columns: minmax(0, 1fr); }
+}
+.st-row { padding-top: 8px; padding-bottom: 8px; }
+.st-row .cz-name, .st-row .cz-desc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-row .cz-desc:empty { display: none; }
+.st-place { flex: 0 0 22px; text-align: center; color: var(--plum-soft); font-weight: 600; font-variant-numeric: tabular-nums; }
+.st-num { flex-shrink: 0; color: var(--plum-soft); font-size: 14px; white-space: nowrap; }
+/* (a bar's height is its share of the tallest one; its name stands under it) */
+.st-bars { display: flex; align-items: flex-end; gap: 4px; height: 160px; padding: 0 36px 26px; }
+.st-bar { position: relative; flex: 1; height: 100%; display: flex; align-items: flex-end; }
+.st-bar i { width: 100%; min-height: 2px; border-radius: 6px 6px 0 0; background: var(--pink-2); }
+.st-bar span { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); margin-top: 4px; font-size: 12px; color: var(--plum-soft); white-space: nowrap; }
+.st-lines { display: flex; flex-direction: column; gap: 8px; padding: 0 36px 8px; }
+.st-line { display: grid; grid-template-columns: 56px minmax(0, 1fr) 44px; align-items: center; gap: 10px; font-size: 14px; color: var(--plum-soft); }
+.st-line div { height: 12px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.st-line i { display: block; height: 100%; border-radius: 6px; background: var(--pink-2); }
+.st-line b { text-align: right; font-variant-numeric: tabular-nums; color: var(--plum); }
+[data-look="spotify"] .st-total { background: #1f1f1f; border: 0; border-radius: 8px; }
+[data-look="spotify"] .st-bar i { background: #1ed760; border-radius: 2px 2px 0 0; }
+[data-look="spotify"] .st-line div { background: #2a2a2a; border-radius: 2px; }
+[data-look="spotify"] .st-line i { background: #1ed760; border-radius: 2px; }
+
+/* "Song info": the song, then a list of what is known about it */
+.info-card { width: min(560px, 92vw); padding: 26px 32px; }
+.info-head { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+.info-head img { width: 84px; height: 84px; flex: 0 0 84px; border-radius: var(--r-md); border: 2px solid var(--line-strong); object-fit: cover; background: var(--pink-soft); }
+.info-head > div { min-width: 0; }
+.info-head h2 { margin: 2px 0; font-size: 26px; line-height: 1.15; overflow-wrap: anywhere; }
+.info-sub { color: var(--plum-2); overflow-wrap: anywhere; }
+.info-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 18px; margin: 0 0 14px; }
+.info-facts dt { color: var(--plum-soft); }
+.info-facts dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.info-card .hint { margin: 0 0 16px; color: var(--plum-soft); font-size: 14px; }
+[data-look="spotify"] .info-head img { border: 0; border-radius: 4px; }
+
+/* the New releases page: its chips in groups, and a line that says what is going on */
+.rel-chips { flex-wrap: wrap; align-items: center; }
+.rel-gap { flex: 0 0 10px; }
+.rel-chips .chip:disabled { opacity: .45; cursor: default; }
+.rel-note { margin: 0 36px 14px; padding: 10px 16px; border-radius: var(--r-md); border: 2px solid var(--line); background: color-mix(in srgb, var(--surface-hi) 60%, transparent); color: var(--plum-2); }
+.rel-note b { margin-left: 6px; font-variant-numeric: tabular-nums; }
+[data-look="spotify"] .rel-note { background: #1f1f1f; border: 0; border-radius: 8px; color: #b3b3b3; }
+
+/* the ListenBrainz token under its switch on the Extensions tab */
+.cz-token { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: -2px 0 4px 60px; }
+.cz-token input {
+  flex: 0 1 340px;
+  min-width: 200px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 2px solid var(--line-strong);
+  background: var(--field);
+  color: var(--plum);
+  font: 500 15px var(--font);
+  outline: none;
+  user-select: text;
+}
+.cz-token input:focus { border-color: var(--pink-2); box-shadow: 0 0 0 4px var(--hover); }
+[data-look="spotify"] .cz-token input { border: 0; border-radius: 4px; background: #2a2a2a; color: #fff; }
+[data-look="spotify"] .cz-token input:focus { box-shadow: 0 0 0 2px #fff; }

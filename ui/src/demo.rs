@@ -246,7 +246,7 @@ fn kv_set(name: &str, value: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn kv_append(name: &str, line: &str) -> Result<(), String> {
+pub fn kv_append(name: &str, line: &str) -> Result<(), String> {
     if name != "plays" {
         return Err(format!("{name} does not take lines"));
     }
@@ -256,6 +256,63 @@ fn kv_append(name: &str, line: &str) -> Result<(), String> {
     let key = kv_key(name)?;
     let text = format!("{}{line}\n", store_raw(&key).unwrap_or_default());
     if store_set_raw(&key, &text) { Ok(()) } else { Err("the play log is full".into()) }
+}
+
+/// What "Song info" asks for: the demo makes up a date, a label and an ISRC that
+/// stay the same for a song.
+fn track_details(uri: &str) -> Result<Value, String> {
+    let all = track_list();
+    let Some(n) = all.iter().position(|t| t["uri"] == uri) else { return Err("the demo does not know that song".into()) };
+    let t = &all[n];
+    Ok(json!({
+        "popularity": t["popularity"], "explicit": t["explicit"], "has_lyrics": n % TRACKS.len() != 3, "number": t["number"], "disc": 1,
+        "release_date": format!("{}-{:02}-{:02}", t["year"], n % 12 + 1, n * 7 % 28 + 1),
+        "label": (["Pastel Records", "Catboy Tapes", "Strawberry Sound"][n % 3]),
+        "isrc": format!("QZDEM{}{:05}", t["year"].as_i64().unwrap_or(0) % 100, n + 1),
+        "duration_ms": t["duration_ms"],
+    }))
+}
+
+/// The demo's new releases, from the last `days` days: one from today, two from
+/// this week, two older ones, and one Spotify only has the year of (never listed
+/// under "today"). They were "found" a day before they came out, so the sidebar's
+/// dot shows once and stays away after the page was looked at.
+fn new_releases(days: f64) -> Value {
+    use crate::util::DAY_MS;
+    let (now, today) = (js_sys::Date::now(), crate::util::today_day());
+    let year_start = js_sys::Date::utc(f64::from(js_sys::Date::new_0().get_full_year()), 0.0);
+    // (how many days ago, its name, who it is by, its kind)
+    let all = [
+        (0.0, "skirt season (deluxe)", "thigh highs", "album"),
+        (2.0, "catboy winter", "meowmix", "single"),
+        (5.0, "sugar rush II", "candycore", "album"),
+        (24.0, "blåhaj (acoustic)", "shark gang", "single"),
+        (40.0, "pink sky, slowed", "lavender", "single"),
+    ];
+    let mut cards: Vec<Value> = all
+        .iter()
+        .enumerate()
+        .filter(|(_, (age, ..))| *age <= days)
+        .map(|(i, (age, name, artist, kind))| {
+            let date_ms = (today - age) * DAY_MS;
+            json!({
+                "uri": format!("spotify:album:a{}", i % 3 + 1), "name": name, "artist": artist, "artist_uri": format!("spotify:artist:{}", artist.replace(' ', "")),
+                "kind": kind, "date_ms": date_ms, "precise": true, "image": cover(i + 1, ""), "first_seen_ms": date_ms - DAY_MS,
+            })
+        })
+        .collect();
+    if days >= 3.0 {
+        cards.push(json!({
+            "uri": "spotify:album:a2", "name": "heart.exe (demo tape)", "artist": "glitchbunny", "artist_uri": "spotify:artist:glitchbunny",
+            "kind": "album", "date_ms": year_start, "precise": false, "image": cover(4, ""), "first_seen_ms": now - 3.0 * DAY_MS,
+        }));
+    }
+    json!({ "cards": cards, "fetched_ms": now - 3_600_000.0, "partial": false })
+}
+
+thread_local! {
+    /// a ListenBrainz token was "saved" (the demo keeps no token anywhere)
+    static TOKEN_SAVED: Cell<bool> = const { Cell::new(false) };
 }
 
 fn matching(q: &str) -> Value {
@@ -419,6 +476,16 @@ pub async fn invoke(cmd: &str, a: Value) -> Result<Value, String> {
             kv_append(&s("name"), &s("line"))?;
             Value::Null
         }
+        "track_details" => track_details(&s("uri"))?,
+        // (every mode gives the same: the demo has nobody to ask)
+        "new_releases" => new_releases(a["days"].as_f64().unwrap_or(30.0)),
+        // only whether a token was typed is remembered, and only while the page is open
+        "scrobble_token_set" => {
+            TOKEN_SAVED.with(|t| t.set(!s("token").trim().is_empty()));
+            Value::Null
+        }
+        "scrobble_token_present" => json!(TOKEN_SAVED.with(|t| t.get())),
+        "scrobble_submit" => Value::Null,
         // (no file is written here: the app answers with where it put the backup)
         "export_config" => json!("C:\\Users\\cutie\\Documents\\femboy-spotify-backup-demo.json"),
         // (nor here: the folder the now-playing files would be in)

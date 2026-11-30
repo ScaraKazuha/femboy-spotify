@@ -32,6 +32,9 @@ pub struct Page {
 pub const PAGES: &[Page] = &[
     Page { id: "trash", title: "Trash bin", icon: "trash", default_shown: false, ext: Some("trash-bin") },
     Page { id: "bookmarks", title: "Bookmarks", icon: "bookmarks", default_shown: false, ext: Some("bookmarks") },
+    Page { id: "stats", title: "Stats", icon: "stats", default_shown: false, ext: None },
+    // (the one page that is in the sidebar from the start)
+    Page { id: "releases", title: "New releases", icon: "new-releases", default_shown: true, ext: None },
 ];
 
 pub fn find(id: &str) -> Option<&'static Page> {
@@ -68,6 +71,8 @@ pub fn html(s: &State, v: &View) -> Option<String> {
     match page.id {
         "trash" => Some(crate::trash::html(s)),
         "bookmarks" => Some(crate::bookmarks::html(s)),
+        "stats" => Some(crate::stats::html(s)),
+        "releases" => Some(crate::releases::html()),
         _ => None,
     }
 }

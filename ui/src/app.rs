@@ -53,6 +53,11 @@ pub fn render() {
     if name == "lyrics" {
         resync_lyrics();
     }
+    // the New releases page: what it lists is seen now, and Spotify is asked when
+    // the page was just opened (last here: that may draw the page once more)
+    if name == "releases" {
+        crate::releases::page_drawn();
+    }
 }
 
 /// A new page opens at the top; the page being left remembers where it was scrolled.
@@ -481,6 +486,7 @@ pub fn set_window_mode(mode: &str) {
         crate::hints::clear();
         crate::palette::close();
         crate::keys::close_cheats();
+        crate::stats::close_info();
         toggle_devices(Some(false));
         fullscreen_was = crate::fad::close_for_window();
     }
@@ -591,6 +597,8 @@ pub fn render_sidebar() {
     nav.set_inner_html(&html);
     hydrate(&nav);
     update_sidebar();
+    // (the dot that says "something new" is on the button itself: drawn again with it)
+    crate::releases::redraw_dot();
 }
 
 /// Marks the sidebar button of the page on screen, and the thumbnail of the open playlist.
@@ -706,6 +714,8 @@ pub fn render_now() {
         None => "Femboy Spotify".into(),
     });
     render_now_saved();
+    // the hearts under the song's name (an extension: nothing is there while it is off)
+    crate::stats::draw_now_rating();
     render_play_state();
     // highlight the playing row (which rows show that song is asked in one go,
     // without copying the list)
@@ -744,6 +754,9 @@ pub fn render_play_state() {
     // the now-playing file says whether the song plays (an extension: it looks
     // at its switch first, and writes only what the file does not say yet)
     crate::ext::write_now_playing();
+    // the play log looks at the clock when the song starts or stops (a page that
+    // is hidden gets its ticks only now and then)
+    crate::stats::account();
 }
 
 thread_local! {
@@ -1718,7 +1731,8 @@ pub fn refresh_rows() {
         if s.view.tracks.is_none() {
             return false;
         }
-        s.view.shown = Some(views::shown_tracks(&s.view));
+        let shown = views::shown_tracks(s, &s.view);
+        s.view.shown = Some(shown);
         // (the rows show other songs now: what was selected by row number is let go)
         s.view.fit_sel();
         true

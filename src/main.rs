@@ -9,10 +9,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use femboy_spotify::{
-    api::{AlbumPage, Api, ArtistPage, Card, LyricsData, Me, Playlist, SearchResults, Track, encode_query},
+    api::{self, AlbumPage, Api, ArtistPage, Card, LyricsData, Me, Playlist, Releases, SearchResults, Track, TrackDetails, encode_query},
     auth::{self, Login},
     lyrics_extra,
     remote::{Remote, RemoteState},
+    scrobble,
     webplayer::{CALM_SCRIPT as PLAYER_CALM, HOME as PLAYER_HOME, LOGIN as PLAYER_LOGIN},
 };
 use librespot::core::session::Session;
@@ -248,6 +249,33 @@ async fn search(state: State<'_, AppState>, q: String) -> CmdResult<Vec<Track>> 
 #[tauri::command]
 async fn track_info(state: State<'_, AppState>, uri: String) -> CmdResult<Option<Track>> {
     state.core().await?.api.track(&uri).await.map_err(err)
+}
+
+/// What "Song info" lists of a song: popularity, release date, label, ISRC...
+#[tauri::command]
+async fn track_details(state: State<'_, AppState>, uri: String) -> CmdResult<TrackDetails> {
+    state.core().await?.api.track_details(&uri).await.map_err(err)
+}
+
+/// The new albums and singles of the artists you follow, from the last `days` days
+/// (see `Api::new_releases`). `mode`: "cache" = what was found last time, without
+/// asking Spotify (works before the login is there); "normal" = that too while it
+/// is younger than six hours, else Spotify is asked; "force" = Spotify is asked now.
+/// While Spotify is asked the page gets "releases-progress" events { done, total }.
+#[tauri::command]
+async fn new_releases(app: AppHandle, state: State<'_, AppState>, days: u32, mode: String) -> CmdResult<Releases> {
+    let days = days.clamp(1, 365);
+    match mode.as_str() {
+        "cache" => Ok(api::cached_releases(days)),
+        "normal" | "force" => {
+            let core = state.core().await?;
+            let told = move |done: usize, total: usize| {
+                let _ = app.emit_to("main", "releases-progress", serde_json::json!({ "done": done, "total": total }));
+            };
+            core.api.new_releases(days, mode == "force", told).await.map_err(err)
+        }
+        _ => Err(format!("unknown mode {mode}")),
+    }
 }
 
 #[tauri::command]
@@ -487,6 +515,30 @@ async fn lyrics(state: State<'_, AppState>, id: String) -> CmdResult<Option<Lyri
 #[tauri::command(rename_all = "snake_case")]
 async fn lyrics_lrclib(title: String, artist: String, album: String, duration_s: u32) -> CmdResult<Option<LyricsData>> {
     lyrics_extra::lrclib(&title, &artist, &album, duration_s).await.map_err(err)
+}
+
+// ---------- scrobbling to ListenBrainz (see scrobble.rs) ----------
+
+/// Saves the ListenBrainz token the user typed (an empty one deletes it). It is
+/// kept in a file next to the login and never handed back to the page.
+#[tauri::command(async)]
+fn scrobble_token_set(token: String) -> CmdResult<()> {
+    // (worded here, not with `err`: nothing about a token goes into the log)
+    scrobble::token_set(&token).map_err(|e| format!("{e:#}"))
+}
+
+#[tauri::command(async)]
+fn scrobble_token_present() -> bool {
+    scrobble::token_present()
+}
+
+/// Sends one finished song to listenbrainz.org. The page calls this only while the
+/// "Scrobble to ListenBrainz" extension is on. `listened_at`: when the song
+/// started, in seconds since 1970.
+// (the page names the arguments as they are written here)
+#[tauri::command(rename_all = "snake_case")]
+async fn scrobble_submit(artist: String, title: String, album: String, duration_ms: u64, listened_at: i64) -> CmdResult<()> {
+    scrobble::submit(&artist, &title, &album, duration_ms, listened_at).await.map_err(err)
 }
 
 // ---------- remote playback (Spotify Connect) ----------
@@ -1320,20 +1372,7 @@ fn today() -> (i64, u32, u32) {
 #[cfg(not(windows))]
 fn today() -> (i64, u32, u32) {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    date_of_day((secs / 86_400) as i64)
-}
-
-/// The date of a day counted from 1 January 1970 (the usual "civil from days" sums).
-#[cfg_attr(windows, allow(dead_code))] // Windows is asked for the local date instead
-fn date_of_day(day: i64) -> (i64, u32, u32) {
-    let z = day + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
-    (yoe + era * 400 + i64::from(m <= 2), m as u32, d as u32)
+    api::date_of_day((secs / 86_400) as i64)
 }
 
 /// Writes the page's backup (see ui/src/backup.rs) as a file into the Documents
@@ -1525,6 +1564,11 @@ fn main() {
             playlist_tracks,
             search,
             track_info,
+            track_details,
+            new_releases,
+            scrobble_token_set,
+            scrobble_token_present,
+            scrobble_submit,
             save_track,
             set_saved,
             artist_page,
@@ -1621,6 +1665,7 @@ mod tests {
 
     #[test]
     fn days_become_dates() {
+        use api::date_of_day;
         assert_eq!(date_of_day(0), (1970, 1, 1));
         assert_eq!(date_of_day(59), (1970, 3, 1));
         // a leap day, the day after it, and the last day of a year

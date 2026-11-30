@@ -131,6 +131,15 @@ pub const EXTS: &[Ext] = &[
         network: false,
     },
     Ext {
+        id: "ratings",
+        name: "Heart ratings",
+        desc: "every song row gets five hearts to click (again for half a heart, once more to clear); the song that plays has them in the side panel. Lists can be sorted by \"Your rating\"",
+        icon: "heart",
+        default_on: false,
+        labs: false,
+        network: false,
+    },
+    Ext {
         id: "playlist-tags",
         name: "Playlist tags",
         desc: "under a song's artists: small tags with the names of your own playlists it is in",
@@ -193,12 +202,22 @@ pub const EXTS: &[Ext] = &[
         labs: true,
         network: true,
     },
+    Ext {
+        id: "listenbrainz",
+        name: "Scrobble to ListenBrainz",
+        desc: "every finished song (its artist, title, album and length, and when you heard it) is sent to listenbrainz.org, to the account whose token you save under this switch. Not in shy mode",
+        icon: "stats",
+        default_on: false,
+        labs: true,
+        network: true,
+    },
 ];
 
 /// Where an extension with `network` sends data (shown as "sends data to ...").
 pub fn sends_to(id: &str) -> &'static str {
     match id {
         "lrclib" => "lrclib.net",
+        "listenbrainz" => "listenbrainz.org",
         _ => "another site",
     }
 }
@@ -250,7 +269,7 @@ fn is_song(t: &Track) -> bool {
 /// At start, once the page is drawn: what the extensions that are on keep is read
 /// or set up. (The listeners of the ones that have some are bound in events::setup.)
 pub fn start() {
-    let (bin, bookmarks, shy) = st(|s| (is_on(s, "trash-bin"), is_on(s, "bookmarks"), is_on(s, "shy-mode")));
+    let (bin, bookmarks, shy, ratings) = st(|s| (is_on(s, "trash-bin"), is_on(s, "bookmarks"), is_on(s, "shy-mode"), is_on(s, "ratings")));
     if bin {
         crate::trash::load();
     }
@@ -260,6 +279,9 @@ pub fn start() {
     if shy {
         shy_mark(true);
     }
+    if ratings {
+        crate::stats::load_ratings();
+    }
 }
 
 /// The song on screen changed. Display-only work (colours, files, a new play-log
@@ -268,6 +290,8 @@ pub fn start() {
 pub fn track_changed(t: &Track) {
     // the marks of an A-B loop go with the song they were set in (whatever comes now)
     loop_clear();
+    // the play log: the play before ends (whatever comes now), a song starts a new one
+    crate::stats::song_changed(t);
     if !is_song(t) {
         return;
     }
@@ -290,6 +314,8 @@ pub fn track_ready(t: &Track) {
     }
     // (the file said "..." until now)
     write_now_playing();
+    // (and the play log knows the song by its real name)
+    crate::stats::song_known(t);
     // Spotify said it plays before we knew its flags: decide now
     if st(|s| s.confirmed_uri == t.uri) {
         judge(t);
@@ -319,6 +345,8 @@ pub fn track_confirmed(t: &Track) {
     if let Some(pos) = moment {
         app::seek_to(pos);
     }
+    // (a song that was a stand-in row when it came up may have its facts by now)
+    crate::stats::song_known(t);
     JUDGED.with(|j| j.borrow_mut().clear());
     judge(t);
 }
@@ -334,6 +362,8 @@ pub fn episode_playing(uri: &str) {
 
 /// Four times a second, also while the window is hidden. `pos`: ms into the song.
 pub fn tick(pos: f64, _hidden: bool) {
+    // the play log: the time since the last tick was listened to, if the song played
+    crate::stats::account();
     // a song got to play: the next run of skips starts counting again
     if pos >= 10_000.0 && SKIPS.with(|c| c.get()) > 0 {
         SKIPS.with(|c| c.set(0));
@@ -404,6 +434,26 @@ pub fn toggled(id: &str, on: bool) {
     }
     if id == "shy-mode" {
         shy_mark(on);
+        // the play that is open is not written down either
+        if on {
+            crate::stats::forget_open();
+        }
+    }
+    if id == "ratings" {
+        if on {
+            // what is stored is read when it is first needed
+            crate::stats::load_ratings();
+        } else {
+            // a list that was sorted by the ratings is in its own order again
+            st(|s| {
+                if s.view.sort_key == "rating" {
+                    s.view.sort_key.clear();
+                    s.view.sort_desc = false;
+                }
+            });
+        }
+        // the hearts of the song that plays come and go with the switch
+        crate::stats::draw_now_rating();
     }
     if id == "now-playing-file" {
         // (switched on: the song that plays is written at once, whatever was written before)

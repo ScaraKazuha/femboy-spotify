@@ -212,3 +212,48 @@ pub struct LocalSpotify {
     pub name: String,
     pub running: bool,
 }
+
+/// What "Song info" lists of a song beyond what its row has (src/api.rs).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TrackDetails {
+    pub popularity: i32,
+    pub explicit: bool,
+    pub has_lyrics: bool,
+    pub number: i32,
+    pub disc: i32,
+    /// "2024-05-17", "2024-05" or "2024" ("": Spotify has none)
+    pub release_date: String,
+    pub label: String,
+    pub isrc: String,
+    pub duration_ms: f64,
+}
+
+/// One new album or single of an artist you follow.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReleaseCard {
+    pub uri: String,
+    pub name: String,
+    pub artist: String,
+    pub artist_uri: String,
+    /// album | single
+    pub kind: String,
+    /// the day it came out (that day's midnight, UTC, in ms since 1970)
+    pub date_ms: f64,
+    /// false: Spotify does not have the day
+    pub precise: bool,
+    pub image: Option<String>,
+    /// when the app first saw it (the sidebar's dot goes by this)
+    pub first_seen_ms: f64,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Releases {
+    pub cards: Vec<ReleaseCard>,
+    /// when Spotify was last asked (0: never)
+    pub fetched_ms: f64,
+    /// that time the asking stopped early: some releases are missing
+    pub partial: bool,
+}

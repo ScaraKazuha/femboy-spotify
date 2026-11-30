@@ -558,6 +558,10 @@ pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<E
         items.push(item("lyrics-popup", "Pop-up lyrics", || app::toggle_window_mode("lyrics")));
         items.push(Item::Sep);
     }
+    {
+        let t = t.clone();
+        items.push(item("info", "Song info", move || crate::stats::open_info(t.clone())));
+    }
     let uri = t.uri.clone();
     items.push(sub("share", "Share", move || {
         let (link, uri) = (link.clone(), uri.clone());
@@ -758,9 +762,11 @@ pub fn open_list_menu(btn: Element) {
 }
 
 pub fn open_sort_menu(btn: Element) {
-    let (cur, arrow) = st(|s| (if s.view.sort_key.is_empty() { "custom".to_string() } else { s.view.sort_key.clone() }, crate::views::sort_arrow(&s.view)));
+    let (cur, arrow, rated) = st(|s| (crate::views::sort_key(s, &s.view).to_string(), crate::views::sort_arrow(s, &s.view), crate::views::sort_offered(s, "rating")));
     let items = SORTS
         .iter()
+        // ("Your rating" is there while the heart ratings are)
+        .filter(|(k, _)| *k != "rating" || rated)
         .map(|(k, label)| {
             let k = k.to_string();
             // the order in use is ticked, like the theme in its menu, and says which
@@ -775,6 +781,11 @@ pub fn open_sort_menu(btn: Element) {
                     v.sort_desc = again && !v.sort_desc;
                     v.sort_key = k.clone();
                 });
+                // "Your plays" needs the play log: read now if it was not yet (the
+                // page is drawn again when it is here)
+                if k == "plays" {
+                    crate::stats::ensure_loaded();
+                }
                 app::render();
             });
             let entry = if turns { with_tip(entry, "choose it again to turn the order round") } else { entry };

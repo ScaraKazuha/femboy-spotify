@@ -22,9 +22,11 @@ mod motion;
 mod pages;
 mod palette;
 mod prefs;
+mod releases;
 mod snippets;
 mod spot_icons;
 mod state;
+mod stats;
 mod theme;
 mod tips;
 mod trash;
@@ -72,6 +74,10 @@ fn main() {
     app::render_now();
     // what the extensions that are on keep: the bin, the bookmarks, the shy mark
     ext::start();
+    // the play log: a play that is open when the app closes is written down
+    stats::start();
+    // new releases: the dot on its sidebar button, from what was found last time
+    releases::start();
     // the custom CSS is a file in the app's store: read once the page is drawn
     spawn(snippets::load_user_css());
     // a backup was restored (or everything reset) just before this start: say so

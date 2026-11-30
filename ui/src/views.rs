@@ -123,6 +123,7 @@ pub struct RowOpts {
     pub remove_btn: bool,
     /// "popularity meter": five small marks
     pub pop: bool,
+    /// "heart ratings": five hearts to click
     pub rate: bool,
     /// "playlist tags": the playlists a song is in, as small tags under its artists.
     /// `Some` while the extension is on, holding the id of the playlist the page
@@ -187,6 +188,7 @@ pub fn base_opts(s: &State) -> RowOpts {
         album: !crate::snippets::is_on(s, "hide-album"),
         queue_btn: crate::ext::is_on(s, "quick-queue"),
         pop: crate::ext::is_on(s, "popularity-meter"),
+        rate: crate::ext::is_on(s, "ratings"),
         tags: crate::ext::is_on(s, "playlist-tags").then(String::new),
         ..Default::default()
     }
@@ -327,7 +329,7 @@ pub fn tracks_html(s: &State, tracks: &[TrackItem], o: &RowOpts) -> String {
             album = if o.album { format!(r#"<div class="talbum">{album_cell}</div>"#) } else { String::new() },
             date = if o.dates { format!(r#"<div class="tdate">{}</div>"#, ago(t.added_at)) } else { String::new() },
             pop = if o.pop { pop_html(t) } else { String::new() },
-            rate = cell(o.rate, r#"<div class="trate"></div>"#),
+            rate = if o.rate { crate::stats::rate_html(s, t, i) } else { String::new() },
             like = like_button(s, t, i),
             dur = fmt(t.duration_ms),
         ));
@@ -341,7 +343,7 @@ pub fn tracks_html(s: &State, tracks: &[TrackItem], o: &RowOpts) -> String {
 
 // ---------- playlist search + sort ----------
 
-pub const SORTS: [(&str, &str); 8] = [
+pub const SORTS: [(&str, &str); 10] = [
     ("custom", "Custom order"),
     ("title", "Title"),
     ("artist", "Artist"),
@@ -350,20 +352,35 @@ pub const SORTS: [(&str, &str); 8] = [
     ("duration", "Duration"),
     ("popularity", "Popularity"),
     ("release", "Release year"),
+    // how often the song was played here (the play log, see stats.rs)
+    ("plays", "Your plays"),
+    // the heart ratings: offered only while that extension is on (`sort_offered`)
+    ("rating", "Your rating"),
 ];
 
 pub fn sort_label(key: &str) -> &'static str {
     SORTS.iter().find(|(k, _)| *k == key).map(|(_, l)| *l).unwrap_or("Custom order")
 }
 
+/// Is the order `key` there to choose now? ("Your rating" goes with its extension.)
+pub fn sort_offered(s: &State, key: &str) -> bool {
+    key != "rating" || crate::ext::is_on(s, "ratings")
+}
+
+/// The order the page `v` is in: its own, or the list's order when the one it had
+/// is not offered any more.
+pub fn sort_key<'a>(s: &State, v: &'a View) -> &'a str {
+    if v.sort_key.is_empty() || !sort_offered(s, &v.sort_key) { "custom" } else { &v.sort_key }
+}
+
 /// Which way the page's order runs: "↑" from A or the smallest up, "↓" from the
 /// newest or the largest down, "" for the list's own order. The newest songs and
 /// the most popular ones come first until the order is chosen a second time
 /// (`View::sort_desc`); names and lengths start small.
-pub fn sort_arrow(v: &View) -> &'static str {
-    let falls = match v.sort_key.as_str() {
-        "" | "custom" => return "",
-        "added" | "popularity" | "release" => true,
+pub fn sort_arrow(s: &State, v: &View) -> &'static str {
+    let falls = match sort_key(s, v) {
+        "custom" => return "",
+        "added" | "popularity" | "release" | "plays" | "rating" => true,
         _ => false,
     };
     if falls != v.sort_desc { "↓" } else { "↑" }
@@ -375,14 +392,14 @@ fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 /// What the rows show: the list filtered by the search box and sorted.
-pub fn shown_tracks(v: &View) -> Vec<TrackItem> {
+pub fn shown_tracks(s: &State, v: &View) -> Vec<TrackItem> {
     let q = v.filter_text.trim().to_lowercase();
     // (only the songs that match are copied, not the whole list first)
     let matches = |t: &&TrackItem| q.is_empty() || format!("{} {} {}", t.name, t.artists, t.album).to_lowercase().contains(&q);
     let mut list: Vec<TrackItem> = v.tracks.iter().flatten().filter(matches).cloned().collect();
     // text sorts keep songs with no name / artist / album at the end
     let text = |a: &str, b: &str| a.is_empty().cmp(&b.is_empty()).then_with(|| locale_cmp(a, b));
-    match v.sort_key.as_str() {
+    match sort_key(s, v) {
         "title" => list.sort_by(|a, b| text(&a.name, &b.name)),
         "artist" => list.sort_by(|a, b| text(&a.artists, &b.artists)),
         "album" => list.sort_by(|a, b| text(&a.album, &b.album)),
@@ -390,6 +407,9 @@ pub fn shown_tracks(v: &View) -> Vec<TrackItem> {
         "duration" => list.sort_by(|a, b| a.duration_ms.total_cmp(&b.duration_ms)),
         "popularity" => list.sort_by(|a, b| b.popularity.cmp(&a.popularity)),
         "release" => list.sort_by(|a, b| b.year.cmp(&a.year)),
+        // (0 for every song until the play log is read: the page is drawn again then)
+        "plays" => list.sort_by_cached_key(|t| std::cmp::Reverse(crate::stats::count(&t.uri))),
+        "rating" => list.sort_by_cached_key(|t| std::cmp::Reverse(s.ratings.get(&t.uri).copied().unwrap_or(0))),
         // (the list's own order is never turned round)
         _ => return list,
     }
@@ -404,16 +424,16 @@ pub fn is_reordered(v: &View) -> bool {
     !v.filter_text.trim().is_empty() || (!v.sort_key.is_empty() && v.sort_key != "custom")
 }
 
-fn list_tools_html(v: &View) -> String {
+fn list_tools_html(s: &State, v: &View) -> String {
     if !["liked", "playlist", "album"].contains(&v.kind.as_str()) {
         return String::new();
     }
     let sort = if v.kind != "album" {
         format!(
             r#"<button class="chip sort-btn" id="list-sort" title="sort">{} {}{}</button>"#,
-            esc(sort_label(if v.sort_key.is_empty() { "custom" } else { &v.sort_key })),
+            esc(sort_label(sort_key(s, v))),
             // (which way it runs, for every order but the list's own)
-            match sort_arrow(v) {
+            match sort_arrow(s, v) {
                 "" => String::new(),
                 arrow => format!("{arrow} "),
             },
@@ -848,7 +868,7 @@ fn list_html(s: &State, v: &View) -> String {
                 String::new()
             },
             more = if has_menu { list_more(&v.title, "") } else { String::new() },
-            tools = list_tools_html(v),
+            tools = list_tools_html(s, v),
         )
     };
     format!(
@@ -1201,8 +1221,15 @@ pub fn page_html(s: &mut State) -> String {
         "home" => home_html(s),
         "library" => library_html(s),
         "list" => {
+            // an order that is not offered any more (the page was left sorted by
+            // "Your rating" and the heart ratings were switched off meanwhile) is
+            // let go for good: the page is not a reordered one (`is_reordered`)
+            if !sort_offered(s, &v.sort_key) {
+                v.sort_key.clear();
+                v.sort_desc = false;
+            }
             if v.tracks.is_some() && !v.loading {
-                v.shown = Some(shown_tracks(&v));
+                v.shown = Some(shown_tracks(s, &v));
             }
             v.fit_sel();
             list_html(s, &v)

@@ -106,12 +106,14 @@ no Spotify login needed (`?shot` starts a song, `?theme=dark`, `?update`, `?nopl
 - `ui/src/snippets.rs` the snippets (small CSS tweaks behind switches) and custom CSS, `ui/src/css_safe.rs` the sieve every CSS the user writes goes through (nothing that could load from the internet gets past it), `ui/src/backup.rs` backup, restore and reset
 - `ui/src/lyrics.rs` what the lyrics page adds: its settings (size, alignment, the song's colours), a delay per song, its row of tools, and Latin letters under Korean and Japanese lines; the page itself is in `views.rs`, and what moves on it with "pretty lyrics" in `motion.rs`
 - `ui/src/fad.rs` the full view (what plays over the whole window, with a blurred cover behind it: an overlay of `index.html`, moved by `motion.rs` while it is open); the mini player and the pop-up lyrics strip are the same window made small (`set_window_mode` in `app.rs`, `[data-mode]` in `style.css`, `window_mode` in `src/main.rs`)
+- `ui/src/stats.rs` what is counted on this computer: the play log (a file that only grows, read when the Stats page, "Song info" or the "Your plays" order asks for it), the Stats page, the "Song info" card, the heart ratings, and what is sent to ListenBrainz while that extension is on; `ui/src/releases.rs` the New releases page and the dot on its sidebar button
 - `ui/src/demo.rs` the pretend backend for demo mode
 
-`cargo test` in `ui/` runs the tests of the parts that need no browser (the colour sums, the palettes, color.ini, the CSS sieve, reading a backup, the shortcut table, what the command palette finds, romanized lyrics).
+`cargo test` in `ui/` runs the tests of the parts that need no browser (the colour sums, the palettes, color.ini, the CSS sieve, reading a backup, the shortcut table, what the command palette finds, romanized lyrics, reading and adding up the play log).
 
 The app's side lives in `src/`: `auth.rs` (login), `api.rs` (Spotify's internal services + lyrics),
-`lyrics_extra.rs` (lyrics from LRCLIB, asked only while that extension is on), `remote.rs` (Spotify Connect),
+`lyrics_extra.rs` (lyrics from LRCLIB, asked only while that extension is on), `scrobble.rs` (finished songs sent to
+ListenBrainz, only while that extension is on and a token is saved), `remote.rs` (Spotify Connect),
 `main.rs` (Tauri commands, the built-in player window).
 
 ## По-русски

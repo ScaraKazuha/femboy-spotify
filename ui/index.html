@@ -67,6 +67,8 @@
         <div>
           <div class="right-name" id="right-name">nothing yet~</div>
           <div class="right-artist" id="right-artist">pick a song ♡</div>
+          <!-- the song's hearts (the extension "ratings": src/stats.rs fills it while that is on) -->
+          <div class="trate now-rate hidden" id="right-rate"></div>
         </div>
         <button class="icon-btn add-btn" id="right-add" data-art title="add to liked songs" data-icon="plus-circle"></button>
       </div>
@@ -230,6 +232,11 @@
   <!-- keyboard shortcuts cheat sheet (Shift+/): its card is filled in by src/keys.rs -->
   <div class="overlay hidden" id="cheats">
     <div class="card cheats-card"></div>
+  </div>
+
+  <!-- "Song info" (a song's menu): its card is filled in by src/stats.rs -->
+  <div class="overlay hidden" id="info">
+    <div class="card info-card"></div>
   </div>
 
   <!-- command palette (Ctrl+K): src/palette.rs -->

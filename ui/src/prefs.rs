@@ -38,6 +38,8 @@ pub const KEYS: &[&str] = &[
     "lyrics",
     // the full view: what it shows (its switches are on the Extensions tab)
     "fad",
+    // the New releases page: how many days back, albums or singles
+    "releases",
 ];
 
 /// Reads a value from the app's store (names: see KV_NAMES in src/main.rs). Nothing
@@ -98,8 +100,14 @@ pub fn kv_set<T: Serialize>(name: &str, v: &T) {
 }
 
 /// Adds one line to a store that only grows (the play log), in the background.
-#[allow(dead_code)] // first used by the play log
 pub fn kv_append(name: &str, line: String) {
+    // the demo keeps the log in the page's own localStorage: written at once, so a
+    // line added while the page is being left (a reload in the middle of a song)
+    // is kept too
+    if crate::bridge::is_demo() {
+        let _ = crate::demo::kv_append(name, &line);
+        return;
+    }
     let name = name.to_string();
     spawn(async move {
         let _ = invoke_unit("kv_append", json!({ "name": name, "line": line })).await;

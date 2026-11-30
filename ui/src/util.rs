@@ -179,12 +179,26 @@ pub fn ago(ms: Option<f64>) -> String {
     if s < 30.0 * 86400.0 {
         return n(s / (7.0 * 86400.0), "week");
     }
+    date_text(ms)
+}
+
+/// "May 3, 2026": the day a time (ms since 1970) falls on here.
+pub fn date_text(ms: f64) -> String {
     let d = js_sys::Date::new(&JsValue::from_f64(ms));
     let opts = js_sys::Object::new();
     let _ = js_sys::Reflect::set(&opts, &"month".into(), &"short".into());
     let _ = js_sys::Reflect::set(&opts, &"day".into(), &"numeric".into());
     let _ = js_sys::Reflect::set(&opts, &"year".into(), &"numeric".into());
     d.to_locale_date_string("en-US", &opts).into()
+}
+
+pub const DAY_MS: f64 = 86_400_000.0;
+
+/// Today's date here, as a day counted from 1 January 1970 (a release's date is
+/// such a day, without a time zone).
+pub fn today_day() -> f64 {
+    let offset_min = js_sys::Date::new_0().get_timezone_offset();
+    ((js_sys::Date::now() - offset_min * 60_000.0) / DAY_MS).floor()
 }
 
 // ---------- saved settings (localStorage, JSON values) ----------

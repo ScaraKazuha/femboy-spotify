@@ -398,6 +398,9 @@ pub struct State {
     /// from the app's index: "Add to playlist" ticks them and asks before a song
     /// goes into one twice
     pub in_playlists: HashMap<String, Vec<String>>,
+    /// the heart ratings (song uri -> 1 to 10 half hearts), from the app's store
+    /// under "ratings": read when the extension is on (see stats.rs)
+    pub ratings: HashMap<String, u8>,
 }
 
 impl State {
@@ -479,6 +482,7 @@ impl State {
             win_mode: "normal".into(),
             next_up: String::new(),
             in_playlists: HashMap::new(),
+            ratings: HashMap::new(),
         }
     }
 

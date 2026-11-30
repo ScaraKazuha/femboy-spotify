@@ -418,6 +418,12 @@ fn bind_chrome() {
             keys::close_cheats();
         }
     });
+    // "Song info": the same
+    click("info", |e| {
+        if event_element(&e).is_some_and(|t| t.id() == "info") {
+            crate::stats::close_info();
+        }
+    });
     // now playing: artist names open the artist, the song name opens its album,
     // right click gives the same song menu as in lists
     for id in ["np-artist", "right-artist"] {
@@ -559,7 +565,8 @@ fn escape_overlay(open: &Element) {
     match open.id().as_str() {
         "cheats" => keys::close_cheats(),
         "palette" => palette::close(),
-        "info" | "update" => add_class(open, "hidden"),
+        "info" => crate::stats::close_info(),
+        "update" => add_class(open, "hidden"),
         "nodevice" => hide_player_setup(),
         "askbox" => html_el("ask-cancel").click(),
         _ => {}

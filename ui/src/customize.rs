@@ -307,7 +307,9 @@ fn extensions_html(s: &State) -> String {
             .filter(|e| e.labs == labs)
             .map(|e| {
                 let note = if e.network { format!(r#"<div class="cz-note">sends data to {}</div>"#, esc(ext::sends_to(e.id))) } else { String::new() };
-                format!("{}{note}", switch_row(&format!("ext:{}", e.id), ext::is_on(s, e.id), e.icon, e.name, e.desc))
+                // (while it is on: the field its token is typed into)
+                let token = if e.id == "listenbrainz" && ext::is_on(s, e.id) { crate::stats::token_row() } else { String::new() };
+                format!("{}{note}{token}", switch_row(&format!("ext:{}", e.id), ext::is_on(s, e.id), e.icon, e.name, e.desc))
             })
             .collect()
     };
@@ -540,6 +542,11 @@ pub fn click(action: &str, arg: &str, el: &Element) {
             }
         }
         ("q-remove", uid) => app::queue_remove(uid, el),
+        // the hearts of a song row and of the song that plays, the Stats page, the
+        // "Song info" card, the ListenBrainz token under its switch
+        ("rate" | "stats" | "stats-range" | "info" | "lb", _) => crate::stats::click(action, arg, el),
+        // the New releases page
+        ("rel", _) => crate::releases::click(arg),
         // the Layout tab: the sidebar's buttons...
         ("side-up" | "side-down", id) => {
             crate::pages::move_side(id, action == "side-up");
