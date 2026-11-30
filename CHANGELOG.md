@@ -4,6 +4,11 @@ The newest version is on top. The app shows this log after it has updated itself
 (and any time from the app menu, top left: "What's new"); the lines of a version are also the
 text of its release on GitHub.
 
+## 1.4.1
+- Discord status: your Discord profile can show the song that plays, with its cover ("Listening to Femboy Spotify"). Femboy Workspace, Extensions, "Discord status"; nothing is shown in shy mode or while the music is paused
+- the cursor pet glides smoothly instead of hopping
+- a new playlist, and a copy of one, gets its name (it was made without one)
+
 ## 1.4.0
 - new drawn icons: arrows and eyes on the Layout tab, a sparkle for the banner, and an icon of its own for nine extensions
 - the cursor pet has its own little character now: it stands, runs after the pointer, falls asleep, and is startled when you wake it (Femboy Workspace, Extensions, "Cursor pet")
