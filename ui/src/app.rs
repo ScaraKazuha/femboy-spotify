@@ -67,6 +67,9 @@ pub fn render() {
 pub fn go(view: View, push: bool) {
     // (a page that is asked for is meant to be seen: by a key, or from the palette)
     crate::fad::make_way();
+    // (a menu that is open belongs to the page being left: its entries would act on
+    // the new page)
+    crate::menu::close();
     let top = main_el().scroll_top() as f64;
     st(|s| {
         if push {
@@ -126,6 +129,7 @@ pub fn go_back() {
     // (the same for the page before; with none to go back to, the page that is
     // there is drawn)
     crate::fad::close();
+    crate::menu::close();
     let top = main_el().scroll_top() as f64;
     let scroll = st(|s| {
         let prev = s.back.pop()?;
@@ -143,6 +147,7 @@ pub fn go_back() {
 
 pub fn go_forward() {
     crate::fad::close();
+    crate::menu::close();
     let top = main_el().scroll_top() as f64;
     let scroll = st(|s| {
         let next = s.forward.pop()?;
@@ -1643,6 +1648,11 @@ pub fn toggle_saved(t: TrackItem, want: Option<bool>) {
     if t.id.is_empty() || !t.uri.starts_with("spotify:track:") {
         return;
     }
+    // (a stand-in row of the queue page has no name yet: it would go into Liked
+    // Songs as "...")
+    if t.is_unknown() {
+        return toast("that song is still loading~");
+    }
     let save = want.unwrap_or_else(|| !st(|s| s.saved.contains(&t.id)));
     apply_saved(&t, save);
     spawn(async move {
@@ -1659,7 +1669,7 @@ pub fn toggle_saved(t: TrackItem, want: Option<bool>) {
 /// A heart button (`btn`) was pressed for the song `t`: the song is liked or
 /// unliked, and one that is liked by it gets a little burst over that button.
 pub fn press_like(t: TrackItem, btn: &Element) {
-    let likes = t.uri.starts_with("spotify:track:") && !t.id.is_empty() && !st(|s| s.saved.contains(&t.id));
+    let likes = t.uri.starts_with("spotify:track:") && !t.id.is_empty() && !t.is_unknown() && !st(|s| s.saved.contains(&t.id));
     // (where the button is, asked first: liking may draw the page again)
     let r = btn.get_bounding_client_rect();
     toggle_saved(t, None);
@@ -1925,7 +1935,12 @@ pub fn select_all() {
     });
     if n > 0 {
         mark_selected();
-        toast(format!("{n} songs selected: right click one for what to do with them"));
+        // (one song has the ordinary menu of a song)
+        if n == 1 {
+            toast("1 song selected");
+        } else {
+            toast(format!("{n} songs selected: right click one for what to do with them"));
+        }
     }
 }
 
@@ -2888,8 +2903,10 @@ pub fn add_to_playlist(p: Playlist, t: TrackItem) {
     });
 }
 
-pub fn remove_from_playlist(t: TrackItem) {
-    let (id, title, seq) = st(|s| (s.view.id.clone(), s.view.title.clone(), s.view.seq));
+/// `here`: the playlist's id, its title and the `seq` of its page, as they were
+/// when the song's menu was opened.
+pub fn remove_from_playlist(t: TrackItem, here: (String, String, u64)) {
+    let (id, title, seq) = here;
     spawn(async move {
         match invoke_unit("playlist_remove", json!({ "playlist": id, "uri": t.uri })).await {
             Ok(()) => {
@@ -2976,7 +2993,16 @@ pub fn play_next(tracks: Vec<TrackItem>) {
 pub fn queue_remove(uid: &str, btn: &Element) {
     let row = closest(btn, ".trow[data-index]").and_then(|r| attr(&r, "data-index")).and_then(|i| i.parse::<usize>().ok());
     let uri = st(|s| {
-        let at = if uid.is_empty() { row.filter(|i| s.queue_uids.get(*i).is_none_or(|u| u.is_empty())) } else { s.queue_uids.iter().position(|u| u == uid) };
+        // (by the row: the song drawn there must still be at that place in the
+        // queue, which may have changed before the page was drawn again)
+        let at = if uid.is_empty() {
+            row.filter(|i| {
+                let drawn = s.view_list().get(*i).map(|t| &t.uri);
+                s.queue_uids.get(*i).is_none_or(|u| u.is_empty()) && s.queue_uris.get(*i) == drawn
+            })
+        } else {
+            s.queue_uids.iter().position(|u| u == uid)
+        };
         s.queue_uris.get(at?).cloned()
     });
     let Some(uri) = uri else { return toast("that song is not in the queue any more") };
@@ -2997,7 +3023,7 @@ const SAVE_MANY_ASK: usize = 50;
 /// Saves many songs to Liked Songs, or removes them (a selection's menu). The
 /// hearts change at once; Spotify is told song by song.
 pub fn set_saved_many(tracks: Vec<TrackItem>, save: bool) {
-    let tracks: Vec<TrackItem> = tracks.into_iter().filter(|t| !t.id.is_empty() && t.uri.starts_with("spotify:track:")).collect();
+    let tracks: Vec<TrackItem> = tracks.into_iter().filter(|t| !t.id.is_empty() && t.uri.starts_with("spotify:track:") && !t.is_unknown()).collect();
     // (only the ones that change)
     let tracks: Vec<TrackItem> = st(|s| tracks.into_iter().filter(|t| s.saved.contains(&t.id) != save).collect());
     if tracks.is_empty() {

@@ -476,12 +476,15 @@ pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<E
     if selected.len() >= 2 {
         return open_selection_menu(selected, at, index, owner);
     }
-    let (mine, in_mine, saved, holding) = st(|s| {
+    let (mine, in_mine, saved, holding, here) = st(|s| {
         let mine: Vec<_> = s.playlists.iter().filter(|p| p.editable).cloned().collect();
         let in_mine = s.view.kind == "playlist" && mine.iter().any(|p| p.id == s.view.id);
         // the playlists that hold the song already
         let holding = s.in_playlists.get(&t.uri).cloned().unwrap_or_default();
-        (mine, in_mine, s.saved.contains(&t.id), holding)
+        // (the playlist open now: "Remove from this playlist" is about this one, even
+        // when another page is open by the time it is chosen)
+        let here = (s.view.id.clone(), s.view.title.clone(), s.view.seq);
+        (mine, in_mine, s.saved.contains(&t.id), holding, here)
     });
     let artists = t.artist_list.clone();
     let link = format!("https://open.spotify.com/track/{}", t.id);
@@ -504,7 +507,7 @@ pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<E
     }
     if in_mine {
         let t = t.clone();
-        items.push(item("minus", "Remove from this playlist", move || app::remove_from_playlist(t.clone())));
+        items.push(item("minus", "Remove from this playlist", move || app::remove_from_playlist(t.clone(), here.clone())));
     }
     {
         let t = t.clone();
