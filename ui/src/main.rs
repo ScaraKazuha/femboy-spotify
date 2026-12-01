@@ -16,6 +16,9 @@ mod fad;
 mod hints;
 mod icons;
 mod keys;
+mod lang;
+mod lang_he;
+mod lang_ru;
 mod lyrics;
 mod menu;
 mod motion;
@@ -50,6 +53,8 @@ fn main() {
     snippets::apply();
 
     tips::setup();
+    // the language (after the tips: a tip is translated once it is where it is shown from)
+    lang::start();
     icons::hydrate_page();
     icons::preload();
     theme::apply(false);

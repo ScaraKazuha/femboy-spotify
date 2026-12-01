@@ -839,6 +839,19 @@ pub fn open_theme_menu(btn: Element) {
     );
 }
 
+/// The globe's menu: the languages, each under its own name (lang.rs).
+pub fn open_lang_menu(btn: Element) {
+    let now = crate::lang::current();
+    let items = crate::lang::LANGS
+        .iter()
+        .map(|(code, name)| {
+            let code = *code;
+            with_on(item("", *name, move || crate::lang::set(code)), now == code)
+        })
+        .collect();
+    show(items, At::Under(btn), None);
+}
+
 /// The playlists the banner can feature: "picked by the app", then the library.
 fn feature_items() -> Vec<Item> {
     let (playlists, chosen) = st(|s| (s.playlists.clone(), s.home_cfg.hero.clone()));

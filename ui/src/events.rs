@@ -447,6 +447,7 @@ fn bind_chrome() {
     }
 
     click("btn-theme", |_| menu::open_theme_menu(el("btn-theme")));
+    click("btn-lang", |_| menu::open_lang_menu(el("btn-lang")));
     click("btn-home", |_| go_home());
     click("btn-browse", |_| {
         let v = st(|s| s.new_view("library"));

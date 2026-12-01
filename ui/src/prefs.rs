@@ -21,6 +21,8 @@ pub const KEYS: &[&str] = &[
     "bannerTitle",
     "ext",
     "customizeTab",
+    // the language (the globe in the top bar)
+    "lang",
     "palette",
     "palettes",
     "snippets",
