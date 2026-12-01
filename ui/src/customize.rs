@@ -337,7 +337,7 @@ fn extensions_html(s: &State) -> String {
     // row holds what it shows)
     format!(
         r#"{}<div class="cz-form cz-find">
-      <input type="text" id="cz-ext-find" placeholder="find an extension…" maxlength="40" value="{}" spellcheck="false" autocomplete="off">
+      <label class="field"><input type="text" id="cz-ext-find" placeholder="find an extension…" aria-label="find an extension…" maxlength="40" value="{}" spellcheck="false" autocomplete="off"></label>
       <p class="cz-hint{}" id="cz-ext-none">no extension is called that</p>
     </div><div class="cz-list">{main}{}</div>{}"#,
         section_head("Extensions"),
