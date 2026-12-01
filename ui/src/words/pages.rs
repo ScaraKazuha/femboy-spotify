@@ -51,7 +51,7 @@ pub const W: super::Table = &[
     ("banner and home page", "баннер и главная", "באנר ודף הבית"),
     ("Filter chips", "Фильтры", "מסננים"),
     ("Your playlists", "Твои плейлисты", "הפלייליסטים שלך"),
-    ("show all", "показать все", "הצג הכול"),
+    ("show all", "показать все", "הצגת הכול"),
     ("Spotify took this shelf away~", "Spotify убрал эту полку~", "Spotify הסירה את המדף הזה~"),
     ("from Spotify", "от Spotify", "מ-Spotify"),
     ("a new one, just yours", "новый, только твой", "חדש, רק שלך"),
