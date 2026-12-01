@@ -761,9 +761,9 @@ fn home_html(s: &State) -> String {
                 let recent_art = drawn_cover("recent-cover", "tile-art", format!(r#"<div class="tile-art tile-icon">{}</div>"#, icon("pie")));
                 let dj_art = drawn_cover("dj-cover", "tile-art", r#"<img class="dj-art" src="art/headphones.png" alt="">"#.to_string());
                 let mut tiles = vec![
-                    r#"<button class="tile" data-open="liked"><img class="tile-art liked-cover" src="art/icons/liked-cover.png" alt=""><span>Liked Songs</span></button>"#.to_string(),
-                    format!(r#"<button class="tile" data-open="dj" title="Spotify DJ">{dj_art}<span>DJ X</span></button>"#),
-                    format!(r#"<button class="tile" data-open="recent">{recent_art}<span>Recently played</span></button>"#),
+                    r#"<button class="tile" data-open="liked"><img class="tile-art liked-cover" src="art/icons/liked-cover.png" alt=""><span data-t>Liked Songs</span></button>"#.to_string(),
+                    format!(r#"<button class="tile" data-open="dj" title="Spotify DJ">{dj_art}<span data-t>DJ X</span></button>"#),
+                    format!(r#"<button class="tile" data-open="recent">{recent_art}<span data-t>Recently played</span></button>"#),
                 ];
                 tiles.extend(s.playlists.iter().take(usize::from(cfg.tiles)).map(|p| {
                     format!(r#"<button class="tile" data-playlist="{}"><img src="{}" alt=""><span>{}</span></button>"#, esc(&p.id), img(&p.image), esc(&p.name))
@@ -848,7 +848,7 @@ fn library_html(s: &State) -> String {
         .iter()
         .map(|p| {
             format!(
-                r#"<button class="card-item" data-cz="page:{}"><div class="cov page-cov">{}</div><div class="t">{}</div><div class="st">page</div></button>"#,
+                r#"<button class="card-item" data-cz="page:{}"><div class="cov page-cov">{}</div><div class="t" data-t>{}</div><div class="st">page</div></button>"#,
                 esc(p.id),
                 icon(p.icon),
                 esc(p.title),
@@ -858,13 +858,13 @@ fn library_html(s: &State) -> String {
     format!(
         r#"<div class="list-head"><div>
       <div class="list-kind">library</div>
-      <h1 class="list-title">Your playlists</h1>
+      <h1 class="list-title" data-t>Your playlists</h1>
       <div class="list-meta">{} playlists</div>
     </div></div>
     <div class="cards">
-      <button class="card-item" id="create-playlist">{create}<div class="t">Create playlist</div><div class="st">a new one, just yours</div></button>
-      <button class="card-item" data-open="liked"><img class="cov liked-cover" src="art/icons/liked-cover.png" alt=""><div class="t">Liked Songs</div><div class="st">♡</div></button>
-      <button class="card-item" data-open="dj">{dj}<div class="t">DJ X</div><div class="st">Spotify DJ ♪</div></button>
+      <button class="card-item" id="create-playlist">{create}<div class="t" data-t>Create playlist</div><div class="st">a new one, just yours</div></button>
+      <button class="card-item" data-open="liked"><img class="cov liked-cover" src="art/icons/liked-cover.png" alt=""><div class="t" data-t>Liked Songs</div><div class="st">♡</div></button>
+      <button class="card-item" data-open="dj">{dj}<div class="t" data-t>DJ X</div><div class="st">Spotify DJ ♪</div></button>
       {pages}
       {}
     </div>"#,
@@ -950,13 +950,15 @@ fn list_html(s: &State, v: &View) -> String {
     format!(
         r#"<div class="list-head">{cover}<div>
       <div class="list-kind">{kind_label}</div>
-      <h1 class="list-title" style="font-size:{size}px"{tip}>{title}</h1>
+      <h1 class="list-title" style="font-size:{size}px"{tip}{own}>{title}</h1>
       <div class="list-meta">{sub}{meta_tail}</div>
     </div></div>
     {actions}
     {body}"#,
         size = if v.title.chars().count() > 24 { 40 } else { 60 },
         tip = full_name_tip(&v.title),
+        // ("Liked Songs" is the app's own name for the list, not a name the user gave: lang.rs)
+        own = if v.kind == "liked" { " data-t" } else { "" },
         title = esc(&v.title),
         sub = v.sub_html.clone().unwrap_or_else(|| esc(&v.sub)),
     )
@@ -1014,7 +1016,7 @@ fn search_html(s: &State, v: &View) -> String {
                 let top = r.artists.first().map(|t| {
                     format!(
                         r#"<div><h2 class="mini-head">Top result</h2>
-          <button class="top-result" data-card="{}"><img src="{}" alt=""><div class="t">{}</div><div class="st">artist</div></button></div>"#,
+          <button class="top-result" data-card="{}"><img src="{}" alt=""><div class="t">{}</div><div class="st" data-t>artist</div></button></div>"#,
                         esc(&t.uri),
                         t.image.as_deref().filter(|i| !i.is_empty()).map(esc).unwrap_or_else(|| NO_ARTIST.into()),
                         esc(&t.name)
@@ -1064,7 +1066,7 @@ fn recent_html(s: &State, v: &View) -> String {
     format!(
         r#"<div class="list-head">{}<div>
       <div class="list-kind">history</div>
-      <h1 class="list-title">Recently played</h1>
+      <h1 class="list-title" data-t>Recently played</h1>
       <div class="list-meta">where you listened lately, on any device</div>
     </div>{}</div>
     {cards}
@@ -1134,7 +1136,7 @@ fn queue_html(s: &State, v: &View, n_queued: usize) -> String {
     };
     let html = format!(
         r#"<div class="list-head">{cover}<div>
-      <div class="list-kind">queue</div><h1 class="list-title">Queue</h1>
+      <div class="list-kind">queue</div><h1 class="list-title" data-t>Queue</h1>
       <div class="list-meta">{meta}</div>
     </div>{more}</div>
     {now}

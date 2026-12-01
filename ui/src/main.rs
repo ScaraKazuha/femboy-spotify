@@ -17,8 +17,8 @@ mod hints;
 mod icons;
 mod keys;
 mod lang;
-mod lang_he;
-mod lang_ru;
+
+mod words;
 mod lyrics;
 mod menu;
 mod motion;

@@ -188,7 +188,17 @@ fn mark_pick() {
 /// Draws the rows for what is typed.
 fn draw() {
     let query = input("palette-input").value();
-    let rows = ENTRIES.with(|e| best(&query, e.borrow().iter().map(|x| x.label.as_str())));
+    // (what is typed is looked for in the label as it is shown, and in its English)
+    let texts: Vec<String> = ENTRIES.with(|e| {
+        e.borrow()
+            .iter()
+            .map(|x| {
+                let said = crate::lang::say(&x.label);
+                if said == x.label { said } else { format!("{said} {}", x.label) }
+            })
+            .collect()
+    });
+    let rows = best(&query, texts.iter().map(String::as_str));
     let html: String = ENTRIES.with(|e| {
         let e = e.borrow();
         rows.iter()
@@ -196,8 +206,10 @@ fn draw() {
             .map(|(n, i)| {
                 let x = &e[*i];
                 format!(
-                    r#"<button class="pal-row" data-row="{n}" tabindex="-1">{}<span class="pal-label">{}</span><span class="pal-kind">{}</span></button>"#,
+                    r#"<button class="pal-row" data-row="{n}" tabindex="-1">{}<span class="pal-label{}">{}</span><span class="pal-kind">{}</span></button>"#,
                     icon(x.icon),
+                    // (a name the user owns is never translated: lang.rs)
+                    if matches!(x.kind.as_str(), "playlist" | "artist" | "album") { " mi-raw" } else { "" },
                     esc(&x.label),
                     esc(&x.kind),
                 )

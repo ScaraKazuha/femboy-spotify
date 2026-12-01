@@ -36,6 +36,9 @@ pub struct Entry {
     pub tip: String,
     pub on: bool,
     pub disabled: bool,
+    /// the label is a name the user owns (a playlist, an artist, a palette): it is
+    /// never translated (lang.rs)
+    pub raw: bool,
     pub run: Option<Run>,
     pub sub: Option<Sub>,
 }
@@ -59,6 +62,17 @@ pub fn with_on(it: Item, on: bool) -> Item {
     match it {
         Item::Entry(mut e) => {
             e.on = on;
+            Item::Entry(e)
+        }
+        s => s,
+    }
+}
+
+/// the same entry, its label marked as a name (see `Entry::raw`)
+pub fn named(it: Item) -> Item {
+    match it {
+        Item::Entry(mut e) => {
+            e.raw = true;
             Item::Entry(e)
         }
         s => s,
@@ -155,11 +169,12 @@ fn menu_html(items: &[Item]) -> String {
                 };
                 format!(
                     r#"<button class="menu-item {} {}" data-mi="{i}" {}{}>
-      {pic}<span class="mi-label">{}</span>{}{}</button>"#,
+      {pic}<span class="mi-label{}">{}</span>{}{}</button>"#,
                     if e.sub.is_some() { "has-sub" } else { "" },
                     if e.on { "on" } else { "" },
                     if e.disabled { "disabled" } else { "" },
                     if e.tip.is_empty() { String::new() } else { format!(r#" data-tip="{}""#, esc(&e.tip)) },
+                    if e.raw { " mi-raw" } else { "" },
                     esc(&e.label),
                     // the chosen one of a set (the theme, the sort order) is ticked
                     if e.on { icon_cls("check", "mi-check") } else { String::new() },
@@ -500,7 +515,7 @@ pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<E
                     let (p, t) = (p.clone(), t.clone());
                     // (ticked: the song is in it. Choosing it again asks first)
                     let has = holding.contains(&p.id);
-                    with_on(item("", p.name.clone(), move || app::add_to_playlist(p.clone(), t.clone())), has)
+                    with_on(named(item("", p.name.clone(), move || app::add_to_playlist(p.clone(), t.clone()))), has)
                 })
                 .collect()
         }));
@@ -539,7 +554,7 @@ pub fn open_track_menu(t: Option<TrackItem>, at: At, index: i64, owner: Option<E
                 .iter()
                 .map(|a| {
                     let uri = a.uri.clone();
-                    item("", a.name.clone(), move || app::open_artist(uri.clone()))
+                    named(item("", a.name.clone(), move || app::open_artist(uri.clone())))
                 })
                 .collect()
         }));
@@ -590,7 +605,7 @@ fn playlist_entries(but: String, add: fn(crate::types::Playlist)) -> Vec<Item> {
     if mine.is_empty() {
         return vec![disabled("", "no playlists you can edit yet")];
     }
-    mine.into_iter().map(|p| item("", p.name.clone(), move || add(p.clone()))).collect()
+    mine.into_iter().map(|p| named(item("", p.name.clone(), move || add(p.clone())))).collect()
 }
 
 /// The menu of a row that is one of several selected rows: what can be done with
@@ -806,13 +821,13 @@ fn palette_items() -> Vec<Item> {
     let safe = st(|s| s.safe_mode);
     let entry = |p: theme::Palette| {
         let id = p.id.clone();
-        with_on(item("", p.name, move || theme::set_palette(&id)), active == p.id)
+        with_on(named(item("", p.name, move || theme::set_palette(&id))), active == p.id)
     };
     let mut items: Vec<Item> = theme::builtins().into_iter().map(&entry).collect();
     let mine = theme::user_palettes();
     if !mine.is_empty() {
         items.push(Item::Sep);
-        items.extend(mine.into_iter().map(|p| if safe { disabled("", p.name) } else { entry(p) }));
+        items.extend(mine.into_iter().map(|p| if safe { named(disabled("", p.name)) } else { entry(p) }));
     }
     items.push(Item::Sep);
     let more = if crate::icons::plain() { "More in Customize…" } else { "More in Femboy Workspace…" };
@@ -846,7 +861,7 @@ pub fn open_lang_menu(btn: Element) {
         .iter()
         .map(|(code, name)| {
             let code = *code;
-            with_on(item("", *name, move || crate::lang::set(code)), now == code)
+            with_on(named(item("", *name, move || crate::lang::set(code))), now == code)
         })
         .collect();
     show(items, At::Under(btn), None);
@@ -863,7 +878,7 @@ fn feature_items() -> Vec<Item> {
     }
     items.extend(playlists.into_iter().map(|p| {
         let on = p.id == chosen;
-        with_on(item("", p.name, move || app::set_home_hero(&p.id)), on)
+        with_on(named(item("", p.name, move || app::set_home_hero(&p.id))), on)
     }));
     items
 }

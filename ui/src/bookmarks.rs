@@ -268,7 +268,7 @@ pub fn html(s: &State) -> String {
     format!(
         r#"<div class="list-head"><div class="list-cover recent-art">{}</div><div>
       <div class="list-kind">to come back to</div>
-      <h1 class="list-title">Bookmarks</h1>
+      <h1 class="list-title" data-t>Bookmarks</h1>
       <div class="list-meta">{} bookmark{}</div>
     </div></div>
     {body}"#,

@@ -281,7 +281,7 @@ pub fn artist_chip(s: &State, uri: &str) -> String {
 
 fn row(pic: &str, name: &str, desc: &str, uri: &str) -> String {
     format!(
-        r#"<div class="cz-row cz-side">{pic}<span class="cz-text"><span class="cz-name">{}</span><span class="cz-desc">{}</span></span>
+        r#"<div class="cz-row cz-side">{pic}<span class="cz-text"><span class="cz-name" data-raw>{}</span><span class="cz-desc">{}</span></span>
       <button class="chip" data-cz="trash-restore:{}">restore</button></div>"#,
         esc(name),
         esc(desc),
@@ -324,7 +324,7 @@ pub fn html(s: &State) -> String {
     format!(
         r#"<div class="list-head"><div class="list-cover recent-art">{bin}</div><div>
       <div class="list-kind">skipped when they come up</div>
-      <h1 class="list-title">Trash bin</h1>
+      <h1 class="list-title" data-t>Trash bin</h1>
       <div class="list-meta">{n_songs} · {n_artists}</div>
     </div></div>
     <div class="list-actions">

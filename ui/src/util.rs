@@ -286,3 +286,14 @@ pub fn js_call(obj: &JsValue, method: &str, args: &[JsValue]) -> Result<JsValue,
 pub fn js_get(obj: &JsValue, key: &str) -> JsValue {
     js_sys::Reflect::get(obj, &key.into()).unwrap_or(JsValue::UNDEFINED)
 }
+
+/// Says whether the text an element holds is the app's own words (true) or a
+/// name the user owns (false): the app's words are shown in the user's language
+/// (lang.rs), a name never is. For the spots that hold now one, now the other.
+pub fn own_words(el: &Element, own: bool) {
+    if own {
+        let _ = el.set_attribute("data-t", "");
+    } else {
+        let _ = el.remove_attribute("data-t");
+    }
+}

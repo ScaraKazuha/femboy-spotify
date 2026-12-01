@@ -311,7 +311,7 @@ pub fn html() -> String {
     format!(
         r#"<div class="list-head"><div class="list-cover recent-art">{pic}</div><div>
       <div class="list-kind">from the artists you follow</div>
-      <h1 class="list-title">New releases</h1>
+      <h1 class="list-title" data-t>New releases</h1>
       <div class="list-meta">{meta}</div>
     </div></div>
     <div class="chips rel-chips">{kinds}<span class="rel-gap"></span>{days}<span class="rel-gap"></span>

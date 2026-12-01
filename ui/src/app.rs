@@ -873,6 +873,10 @@ pub fn render_now() {
     }
     set_cover("right-cover", t.as_ref().and_then(|t| t.image_large.as_deref().or(t.image.as_deref())));
     set_cover("np-cover", t.as_ref().and_then(|t| t.image.as_deref()));
+    // (with no song these two hold the app's own words: see util::own_words)
+    for id in ["right-name", "right-artist"] {
+        own_words(&el(id), t.is_none());
+    }
     set_text(&el("right-name"), t.as_ref().map(|t| t.name.as_str()).unwrap_or("nothing yet~"));
     el("right-artist").set_inner_html(&t.as_ref().map(views::artist_links).unwrap_or_else(|| "pick a song ♡".into()));
     set_text(&el("np-name"), t.as_ref().map(|t| t.name.as_str()).unwrap_or("—"));
@@ -3329,7 +3333,7 @@ pub fn render_lyrics_card() {
         let timed = crate::lyrics::timed(s);
         let html = match &s.lyrics {
             None => format!(
-                r#"<p class="none">{}</p>"#,
+                r#"<p class="none" data-t>{}</p>"#,
                 if s.lyrics_for.as_deref() == Some(t.id.as_str()) { "no lyrics for this one~" } else { "loading lyrics..." }
             ),
             Some(lines) if timed => lines.iter().enumerate().map(|(i, l)| format!(r#"<p data-line="{i}">{}</p>"#, esc(&l.words))).collect(),

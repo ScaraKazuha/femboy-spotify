@@ -652,7 +652,7 @@ pub fn html(s: &State) -> String {
         format!(
             r#"<div class="list-head"><div class="list-cover recent-art">{}</div><div>
       <div class="list-kind">counted on this computer</div>
-      <h1 class="list-title">Stats</h1>
+      <h1 class="list-title" data-t>Stats</h1>
       <div class="list-meta">{meta}</div>
     </div></div>"#,
             icon("stats"),
@@ -829,7 +829,9 @@ fn draw_info() {
     if let Some(r) = rating {
         facts.push(("Your rating", if r == 0 { "not rated".into() } else { format!("{} of 5", rating_text(r)) }));
     }
-    let facts: String = facts.iter().map(|(name, value)| format!("<dt>{name}</dt><dd>{}</dd>", esc(value))).collect();
+    // (a label's name and the names of playlists are names: never translated, lang.rs)
+    let named = |name: &str, value: &str| matches!(name, "Label" | "ISRC" | "In your playlists") && !matches!(value, "…" | "Spotify does not say" | "couldn't ask Spotify" | "none of the ones you can edit");
+    let facts: String = facts.iter().map(|(name, value)| format!("<dt>{name}</dt><dd{}>{}</dd>", if named(name, value) { " data-raw" } else { "" }, esc(value))).collect();
     let sub = if t.album.is_empty() { esc(&t.artists) } else { format!("{} · {}", esc(&t.artists), esc(&t.album)) };
     let card = format!(
         r#"<div class="info-head"><img src="{cover}" alt=""><div><div class="list-kind">song info</div><h2>{name}</h2><div class="info-sub">{sub}</div></div></div>

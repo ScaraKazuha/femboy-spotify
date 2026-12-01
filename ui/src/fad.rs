@@ -278,6 +278,9 @@ pub fn draw_now(t: Option<&TrackItem>) {
     }
     // (the frames find the new background on their next look)
     crate::motion::look_again();
+    for id in ["fad-name", "fad-artist"] {
+        own_words(&el(id), t.is_none());
+    }
     set_text(&el("fad-name"), t.map(|t| t.name.as_str()).unwrap_or("nothing yet~"));
     set_text(&el("fad-artist"), t.map(|t| t.artists.as_str()).unwrap_or("pick a song ♡"));
 }

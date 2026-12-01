@@ -306,7 +306,8 @@ fn themes_html(s: &State) -> String {
 /// Does an extension answer the search? Every word that was typed is in its name
 /// or in what it says it does (`find` is in small letters already).
 fn ext_found(find: &str, e: &ext::Ext) -> bool {
-    let text = format!("{} {}", e.name, e.desc).to_lowercase();
+    // (in the words the page shows, and in their English)
+    let text = format!("{} {} {} {}", crate::lang::say(e.name), crate::lang::say(e.desc), e.name, e.desc).to_lowercase();
     find.split_whitespace().all(|word| text.contains(word))
 }
 
@@ -444,7 +445,7 @@ fn layout_html(s: &State) -> String {
       <button class="cz-row" data-cz="home:edit">{layout}<span class="cz-text"><span class="cz-name">Rearrange home</span><span class="cz-desc">move the home page's sections up and down, or hide them</span></span>{go}</button>
       {tiles}
       <label class="cz-row cz-side">{heart}<span class="cz-text"><span class="cz-name">Featured playlist</span><span class="cz-desc">what the banner shows and its play button plays</span></span>
-        <select id="cz-home-hero"><option value="">picked by the app</option>{options}</select>
+        <select id="cz-home-hero"><option value="" data-t>picked by the app</option>{options}</select>
       </label>
       {remember}
     </div>"#,
@@ -491,7 +492,7 @@ pub fn html(s: &State, v: &View) -> String {
     format!(
         r#"<div class="list-head"><div class="list-cover recent-art">{cat}</div><div>
       <div class="list-kind">make it yours</div>
-      <h1 class="list-title">{title}</h1>
+      <h1 class="list-title" data-t>{title}</h1>
       <div class="list-meta">looks, extras and little tweaks</div>
     </div></div>
     {safe}

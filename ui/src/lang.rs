@@ -1,16 +1,17 @@
 //! Languages. The interface is written in English, in the code of every page; this
 //! file shows it in Russian or Hebrew. It works on the page itself: whatever is put
-//! on it is looked up in the language's dictionary (lang_ru.rs, lang_he.rs) and
-//! shown translated, the text between tags and the texts of tips and fields.
+//! on it is looked up in the dictionary (the tables in words/) and shown
+//! translated, the text between tags and the texts of tips and fields.
 //!
 //! - English costs nothing: nothing watches the page then.
 //! - What the user owns is never translated (a song called "Home" stays "Home"):
 //!   the parts of the page that hold names of songs, artists, playlists and lyrics
 //!   are left alone (`SKIP`). An app's own name that stands in such a part is marked
 //!   `data-t` by the page and translated all the same.
-//! - A text with a number or a name in it has a pattern in the dictionary, with
-//!   "{}" for the part that changes ("{} songs"). Its translation can pick a form
-//!   by the number: "{} [песня|песни|песен]".
+//! - A text with a number or a name in it has a pattern in the dictionary, with a
+//!   hole for the part that changes: "{#}" takes a number, "{}" anything
+//!   ("{#} songs", "added to {}"). Its translation can pick a form by the number:
+//!   "{} [трек|трека|треков]".
 //! - The English of everything that was translated is remembered, so the language
 //!   is changed where the page stands, without loading it again.
 //! - A text without a translation stays English.
@@ -30,21 +31,63 @@ pub const LANGS: [(&str, &str); 3] = [("en", "English"), ("ru", "Русский"
 const ATTRS: [&str; 4] = ["data-tip", "title", "placeholder", "aria-label"];
 
 /// The parts of the page that hold what the user owns: names of songs, artists,
-/// albums and playlists, lyrics, the update log (it is English). (What is typed
+/// albums, playlists and devices, lyrics, the update log (it is English), and the
+/// tags of the hint keys. A song may well be called "Home", "Dark" or "Today":
+/// a new spot that shows a name goes in here, or gets `data-raw`. (What is typed
 /// into a field is left alone too, see `is_field`.)
 const SKIP: &str = ".tname, .tartist, .talbum, .ttag, .t, .list-title, .right-name, .right-artist, .np-name, .np-artist, .next-up-name, .next-up-artist, \
-    .lyrics-view, #fad-name, #fad-artist, #fad-line, #side-thumbs, .update-notes, .st-line, .top-result, .mi-raw, [data-raw]";
+    .lyrics-view, .lyrics-lines, .lyr-title, .lyr-artist, .tile, select, [role=tooltip], .hints, #fad-name, #fad-artist, #fad-line, .fad-next-name, .fad-next-artist, \
+    #side-thumbs, .hero-title, .dev-name, .alink[data-artist], .alink[data-album], .info-head h2, .info-sub, .st-row .cz-name, .bm-row .cz-name, \
+    .update-notes, .st-line, .top-result, .mi-raw, [data-raw]";
 
-/// A pattern: the fixed parts of an English text around its "{}", and its translation.
+/// A pattern: the fixed parts of an English text around its holes, which of the
+/// holes take a number only ("{#}"; "{}" takes anything), and its translation.
 struct Pattern {
     parts: Vec<&'static str>,
+    numbers: Vec<bool>,
     to: &'static str,
+}
+
+impl Pattern {
+    fn new(en: &'static str, to: &'static str) -> Self {
+        let (mut parts, mut numbers, mut rest) = (Vec::new(), Vec::new(), en);
+        while let Some(at) = rest.find("{}").into_iter().chain(rest.find("{#}")).min() {
+            let number = rest[at..].starts_with("{#}");
+            parts.push(&rest[..at]);
+            numbers.push(number);
+            rest = &rest[at + if number { 3 } else { 2 }..];
+        }
+        parts.push(rest);
+        Pattern { parts, numbers, to }
+    }
+
+    /// How much of a text the pattern pins down: the more, the earlier it is tried.
+    fn weight(&self) -> (usize, usize) {
+        (self.parts.iter().map(|s| s.len()).sum(), self.numbers.iter().filter(|n| **n).count())
+    }
 }
 
 #[derive(Default)]
 struct Dict {
     exact: HashMap<&'static str, &'static str>,
     patterns: Vec<Pattern>,
+}
+
+impl Dict {
+    /// From pairs of (English, translation); a pair without a translation is left out.
+    fn of(words: impl Iterator<Item = (&'static str, &'static str)>) -> Self {
+        let mut d = Dict::default();
+        for (en, to) in words.filter(|(_, to)| !to.is_empty()) {
+            if en.contains("{}") || en.contains("{#}") {
+                d.patterns.push(Pattern::new(en, to));
+            } else {
+                d.exact.insert(en, to);
+            }
+        }
+        // "{#} songs, {}" is tried before "{#} songs", and "{#} songs" before "{} songs"
+        d.patterns.sort_by_key(|p| std::cmp::Reverse(p.weight()));
+        d
+    }
 }
 
 thread_local! {
@@ -76,26 +119,14 @@ fn of_system() -> &'static str {
     }
 }
 
-fn words(lang: &str) -> &'static [(&'static str, &'static str)] {
-    match lang {
-        "ru" => crate::lang_ru::WORDS,
-        "he" => crate::lang_he::WORDS,
-        _ => &[],
-    }
-}
-
-fn dict_of(lang: &str) -> Dict {
-    let mut d = Dict::default();
-    for (en, to) in words(lang) {
-        if en.contains("{}") {
-            d.patterns.push(Pattern { parts: en.split("{}").collect(), to });
-        } else {
-            d.exact.insert(en, to);
-        }
-    }
-    // the longest fixed text first: "{} songs, {}" is tried before "{} songs"
-    d.patterns.sort_by_key(|p| std::cmp::Reverse(p.parts.iter().map(|s| s.len()).sum::<usize>()));
-    d
+/// Every text of the app with its translation into `lang` (none for English).
+fn words(lang: &str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let at = match lang {
+        "ru" => 1,
+        "he" => 2,
+        _ => 0,
+    };
+    crate::words::ALL.iter().flat_map(|table| table.iter()).filter(move |_| at > 0).map(move |(en, ru, he)| (*en, if at == 1 { *ru } else { *he }))
 }
 
 /// Which of a translation's forms a number takes: two forms are one / many, three
@@ -112,28 +143,37 @@ fn form(n: u64, forms: usize) -> usize {
     }
 }
 
-/// The parts of `text` that stand where the pattern has its "{}", when it fits.
-fn fit<'a>(parts: &[&str], text: &'a str) -> Option<Vec<&'a str>> {
-    let (first, last) = (parts.first()?, parts.last()?);
-    if parts.len() < 2 || !text.starts_with(first) || !text.ends_with(last) || text.len() < first.len() + last.len() {
+/// Is this what a "{#}" hole takes: a number, as it is written for people
+/// ("12", "1,204", "3:05")?
+fn is_number(text: &str) -> bool {
+    text.chars().any(|c| c.is_ascii_digit()) && text.chars().all(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | ':' | ' ' | '+' | '-' | '−'))
+}
+
+/// The parts of `text` that stand in the pattern's holes, when it fits.
+fn fit<'a>(p: &Pattern, text: &'a str) -> Option<Vec<&'a str>> {
+    let (first, last) = (p.parts.first()?, p.parts.last()?);
+    if p.parts.len() < 2 || !text.starts_with(first) || !text.ends_with(last) || text.len() < first.len() + last.len() {
         return None;
     }
     let mut rest = &text[first.len()..text.len() - last.len()];
     let mut found = Vec::new();
-    for mid in &parts[1..parts.len() - 1] {
+    for mid in &p.parts[1..p.parts.len() - 1] {
         let at = rest.find(mid)?;
         found.push(&rest[..at]);
         rest = &rest[at + mid.len()..];
     }
     found.push(rest);
-    Some(found)
+    found.iter().zip(&p.numbers).all(|(f, number)| !number || is_number(f)).then_some(found)
 }
 
 /// A pattern's translation with the changing parts put in: every "{}" in turn (a
 /// part that has a translation of its own is translated too), and every "[a|b|c]"
 /// by the first number among the parts.
-fn fill(d: &Dict, to: &str, found: &[&str]) -> String {
-    let number = found.iter().find_map(|f| f.trim().replace([',', ' '], "").parse::<u64>().ok());
+fn fill(d: &Dict, to: &str, found: &[&str], depth: u8) -> String {
+    let as_number = |f: &str| f.trim().replace([',', ' '], "").parse::<u64>().ok();
+    // (a form goes by the number put in just before it: "· 2025 · 4 [song|songs]";
+    // before any number, by the first one there is)
+    let mut number = found.iter().find_map(|f| as_number(f));
     let mut out = String::new();
     let mut next = 0;
     let mut rest = to;
@@ -142,10 +182,18 @@ fn fill(d: &Dict, to: &str, found: &[&str]) -> String {
         let tail = &rest[at..];
         if tail.starts_with("{}") {
             let part = found.get(next).copied().unwrap_or("");
-            out.push_str(d.exact.get(part.trim()).copied().unwrap_or(part));
+            number = as_number(part).or(number);
+            match lookup(d, part.trim(), depth + 1) {
+                Some(said) => {
+                    out.push_str(&part[..part.len() - part.trim_start().len()]);
+                    out.push_str(&said);
+                    out.push_str(&part[part.trim_end().len()..]);
+                }
+                None => out.push_str(part),
+            }
             next += 1;
             rest = &tail[2..];
-        } else if let (true, Some(end)) = (tail.starts_with('['), tail.find(']')) {
+        } else if let Some(end) = tail.find(']').filter(|end| tail.starts_with('[') && tail[..*end].contains('|')) {
             let forms: Vec<&str> = tail[1..end].split('|').collect();
             out.push_str(forms[form(number.unwrap_or(0), forms.len()).min(forms.len() - 1)]);
             rest = &tail[end + 1..];
@@ -158,24 +206,36 @@ fn fill(d: &Dict, to: &str, found: &[&str]) -> String {
     out
 }
 
+/// A text (without spaces around it) in the language that is on: as a whole, or
+/// by the first pattern it fits. A changing part of a pattern is looked up the
+/// same way ("playing on {}" holds "{#} queued, {}", which holds "{#} hr {#} min").
+fn lookup(d: &Dict, key: &str, depth: u8) -> Option<String> {
+    if key.is_empty() || !key.chars().any(|c| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    if let Some(to) = d.exact.get(key) {
+        return Some(to.to_string());
+    }
+    if depth > 3 {
+        return None;
+    }
+    d.patterns.iter().find_map(|p| fit(p, key).map(|f| fill(d, p.to, &f, depth)))
+}
+
 /// An English text in the language that is on (`None`: it has no translation).
 /// The spaces around it are kept.
 fn translate(d: &Dict, en: &str) -> Option<String> {
-    let key = en.trim();
-    if key.is_empty() || key.len() > 400 || !key.chars().any(|c| c.is_ascii_alphabetic()) {
+    if en.len() > 1200 {
         return None;
     }
-    let to = match d.exact.get(key) {
-        Some(to) => to.to_string(),
-        None => match d.patterns.iter().find_map(|p| fit(&p.parts, key).map(|f| fill(d, p.to, &f))) {
-            Some(to) => to,
-            None => {
-                if COLLECT.with(|c| c.get()) {
-                    note_missing(key);
-                }
-                return None;
-            }
-        },
+    // (a text written over several lines in the page's code is one line here)
+    let key = en.split_whitespace().collect::<Vec<_>>().join(" ");
+    let key = key.as_str();
+    let Some(to) = lookup(d, key, 0) else {
+        if COLLECT.with(|c| c.get()) && key.chars().any(|c| c.is_ascii_alphabetic()) {
+            note_missing(key);
+        }
+        return None;
     };
     let lead = &en[..en.len() - en.trim_start().len()];
     let trail = &en[en.trim_end().len()..];
@@ -373,7 +433,7 @@ fn watch(on: bool) {
 fn show(lang: &str) {
     let english = lang == "en";
     LANG.with(|l| *l.borrow_mut() = lang.to_string());
-    DICT.with(|d| *d.borrow_mut() = dict_of(lang));
+    DICT.with(|d| *d.borrow_mut() = Dict::of(words(lang)));
     if let Some(root) = document().document_element() {
         let _ = root.set_attribute("lang", lang);
         let _ = root.set_attribute("dir", if lang == "he" { "rtl" } else { "ltr" });
@@ -383,6 +443,13 @@ fn show(lang: &str) {
         DICT.with(|d| walk(&d.borrow(), &body, false, english));
     }
     watch(!english);
+}
+
+/// A text of the app in the language that is on (the English itself when it has
+/// no translation, or English is on). For the places that compare what the user
+/// types with what the page shows: the search fields over the app's own lists.
+pub fn say(en: &str) -> String {
+    DICT.with(|d| lookup(&d.borrow(), en.trim(), 0)).unwrap_or_else(|| en.to_string())
 }
 
 /// At start, before the page is drawn: the language the user chose (store key
@@ -410,16 +477,7 @@ mod tests {
     use super::*;
 
     fn dict(words: &'static [(&'static str, &'static str)]) -> Dict {
-        let mut d = Dict::default();
-        for (en, to) in words {
-            if en.contains("{}") {
-                d.patterns.push(Pattern { parts: en.split("{}").collect(), to });
-            } else {
-                d.exact.insert(en, to);
-            }
-        }
-        d.patterns.sort_by_key(|p| std::cmp::Reverse(p.parts.iter().map(|s| s.len()).sum::<usize>()));
-        d
+        Dict::of(words.iter().copied())
     }
 
     #[test]
@@ -432,32 +490,56 @@ mod tests {
 
     #[test]
     fn patterns_take_numbers_and_names() {
-        let d = dict(&[("{} songs", "{} [песня|песни|песен]"), ("by {}", "от {}"), ("you", "тебя"), ("{} songs, {}", "{} [песня|песни|песен], {}")]);
-        assert_eq!(translate(&d, "1 songs").as_deref(), Some("1 песня"));
-        assert_eq!(translate(&d, "3 songs").as_deref(), Some("3 песни"));
-        assert_eq!(translate(&d, "11 songs").as_deref(), Some("11 песен"));
-        assert_eq!(translate(&d, "25 songs").as_deref(), Some("25 песен"));
+        let d = dict(&[("{#} songs", "{} [трек|трека|треков]"), ("by {}", "от {}"), ("you", "тебя"), ("{#} songs, {}", "{} [трек|трека|треков], {}")]);
+        assert_eq!(translate(&d, "1 songs").as_deref(), Some("1 трек"));
+        assert_eq!(translate(&d, "3 songs").as_deref(), Some("3 трека"));
+        assert_eq!(translate(&d, "11 songs").as_deref(), Some("11 треков"));
+        assert_eq!(translate(&d, "1,204 songs").as_deref(), Some("1,204 трека"));
         assert_eq!(translate(&d, "by you").as_deref(), Some("от тебя"));
         assert_eq!(translate(&d, "by cutie").as_deref(), Some("от cutie"));
-        assert_eq!(translate(&d, "8 songs, 22 min").as_deref(), Some("8 песен, 22 min"));
+        assert_eq!(translate(&d, "8 songs, 22 min").as_deref(), Some("8 треков, 22 min"));
+        // (a number's hole takes a number only: a name that ends the same way is left alone)
+        assert_eq!(translate(&d, "sad songs"), None);
+    }
+
+    #[test]
+    fn a_changing_part_is_translated_too() {
+        let d = dict(&[
+            ("playing on {}", "играет на {}"),
+            ("{} · {#} queued, {}", "{} · в очереди {}, {}"),
+            ("{#} hr {#} min", "{} ч {} мин"),
+            ("(no room)", "(нет места)"),
+            ("saved ♡{}", "сохранено ♡{}"),
+        ]);
+        assert_eq!(translate(&d, "playing on My PC · 5 queued, 1 hr 2 min").as_deref(), Some("играет на My PC · в очереди 5, 1 ч 2 мин"));
+        assert_eq!(translate(&d, "saved ♡ (no room)").as_deref(), Some("сохранено ♡ (нет места)"));
+        assert_eq!(translate(&d, "saved ♡").as_deref(), Some("сохранено ♡"));
+        // (a form goes by the number just before it, not by the year)
+        let d = dict(&[("· {#} · {#} songs", "· {} · {} [трек|трека|треков]")]);
+        assert_eq!(translate(&d, "· 2025 · 4 songs").as_deref(), Some("· 2025 · 4 трека"));
     }
 
     #[test]
     fn two_forms_are_one_and_many() {
-        let d = dict(&[("{} songs", "{} [שיר|שירים]")]);
+        let d = dict(&[("{#} songs", "{} [שיר|שירים]")]);
         assert_eq!(translate(&d, "1 songs").as_deref(), Some("1 שיר"));
         assert_eq!(translate(&d, "2 songs").as_deref(), Some("2 שירים"));
     }
 
     #[test]
     fn every_dictionary_is_sound() {
-        for (code, _) in LANGS {
-            let mut seen = std::collections::HashSet::new();
-            for (en, to) in words(code) {
-                assert!(seen.insert(en), "{code}: {en:?} is there twice");
-                assert!(!en.trim().is_empty() && !to.trim().is_empty(), "{code}: an empty entry at {en:?}");
-                assert_eq!(en.trim(), *en, "{code}: spaces around {en:?}");
-                assert!(to.matches("{}").count() <= en.matches("{}").count(), "{code}: {en:?} has more {{}} in its translation");
+        let holes = |s: &str| s.matches("{}").count() + s.matches("{#}").count();
+        let mut seen = std::collections::HashSet::new();
+        for (en, ru, he) in crate::words::ALL.iter().flat_map(|t| t.iter()) {
+            assert!(seen.insert(en), "{en:?} is there twice");
+            assert!(!en.trim().is_empty(), "an empty entry");
+            assert_eq!(en.trim(), *en, "spaces around {en:?}");
+            for (lang, to) in [("ru", ru), ("he", he)] {
+                assert_eq!(to.trim(), *to, "{lang}: spaces around the translation of {en:?}");
+                assert!(!to.contains("{#}"), "{lang}: {en:?}: a translation's holes are written {{}}");
+                // (a text with one number may say it in a word: "an hour ago")
+                assert!(to.is_empty() || holes(to) == holes(en) || (holes(en) == 1 && holes(to) == 0), "{lang}: {en:?} and its translation have different holes");
+                assert_eq!(to.matches('[').count(), to.matches(']').count(), "{lang}: {en:?}: a form list is not closed");
             }
         }
     }
