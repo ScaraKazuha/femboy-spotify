@@ -2121,6 +2121,10 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 }
 
 /* a setting with a switch: the whole row is the button */
+/* an extension with its note, as the search of the Extensions tab puts it away: the
+   box itself is not there for the layout */
+.cz-ext { display: contents; }
+.cz-find { margin-bottom: 2px; }
 .cz-list { display: flex; flex-direction: column; gap: 10px; padding: 0 36px 8px; }
 .cz-row {
   width: 100%;

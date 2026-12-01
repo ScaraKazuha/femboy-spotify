@@ -35,6 +35,9 @@ pub const TABS: [(&str, &str, &str); 6] = [
 ];
 
 thread_local! {
+    /// what is typed into the Extensions tab's search (small letters; kept while the
+    /// page is drawn again, as after a switch was used)
+    static EXT_FIND: RefCell<String> = const { RefCell::new(String::new()) };
     /// the banner title while it is typed but not saved (the page is drawn again
     /// when a look is picked, and must not lose it)
     static TITLE_DRAFT: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -300,7 +303,15 @@ fn themes_html(s: &State) -> String {
     )
 }
 
+/// Does an extension answer the search? Every word that was typed is in its name
+/// or in what it says it does (`find` is in small letters already).
+fn ext_found(find: &str, e: &ext::Ext) -> bool {
+    let text = format!("{} {}", e.name, e.desc).to_lowercase();
+    find.split_whitespace().all(|word| text.contains(word))
+}
+
 fn extensions_html(s: &State) -> String {
+    let find = EXT_FIND.with(|f| f.borrow().clone());
     let rows = |labs: bool| -> String {
         ext::EXTS
             .iter()
@@ -309,16 +320,28 @@ fn extensions_html(s: &State) -> String {
                 let note = if e.network { format!(r#"<div class="cz-note">sends data to {}</div>"#, esc(ext::sends_to(e.id))) } else { String::new() };
                 // (while it is on: the field its token is typed into)
                 let token = if e.id == "listenbrainz" && ext::is_on(s, e.id) { crate::stats::token_row() } else { String::new() };
-                format!("{}{note}{token}", switch_row(&format!("ext:{}", e.id), ext::is_on(s, e.id), e.icon, e.name, e.desc))
+                // (in a box of its own, so the search can put the whole of it away)
+                format!(
+                    r#"<div class="cz-ext{}" data-ext="{}">{}{note}{token}</div>"#,
+                    if ext_found(&find, e) { "" } else { " hidden" },
+                    e.id,
+                    switch_row(&format!("ext:{}", e.id), ext::is_on(s, e.id), e.icon, e.name, e.desc)
+                )
             })
             .collect()
     };
     let (main, labs) = (rows(false), rows(true));
+    let any = ext::EXTS.iter().any(|e| ext_found(&find, e));
     // (the full view is not an extension: it costs nothing until it is opened. Its
     // row holds what it shows)
     format!(
-        r#"{}<div class="cz-list">{main}{}</div>{}"#,
+        r#"{}<div class="cz-form cz-find">
+      <input type="text" id="cz-ext-find" placeholder="find an extension…" maxlength="40" value="{}" spellcheck="false" autocomplete="off">
+      <p class="cz-hint{}" id="cz-ext-none">no extension is called that</p>
+    </div><div class="cz-list">{main}{}</div>{}"#,
         section_head("Extensions"),
+        esc(&find),
+        if any { " hidden" } else { "" },
         crate::fad::options_html(&s.fad),
         if labs.is_empty() { String::new() } else { format!(r#"{}<div class="cz-list">{labs}</div>"#, section_head(if plain() { "Labs" } else { "Labs ♡" })) },
     )
@@ -646,6 +669,20 @@ pub fn input(el: &Element) {
     } else if id == "cz-ini-text" {
         let text = el.unchecked_ref::<web_sys::HtmlTextAreaElement>().value();
         INI_DRAFT.with(|d| *d.borrow_mut() = text);
+    } else if id == "cz-ext-find" {
+        // the search of the Extensions tab: the rows that do not answer are put away
+        // where they stand (the field keeps the keyboard)
+        let find = el.unchecked_ref::<web_sys::HtmlInputElement>().value().to_lowercase();
+        let mut any = false;
+        for row in query_all(&main_el(), ".cz-ext") {
+            let found = attr(&row, "data-ext").and_then(|id| ext::EXTS.iter().find(|e| e.id == id)).is_some_and(|e| ext_found(&find, e));
+            toggle(&row, "hidden", !found);
+            any |= found;
+        }
+        if let Some(none) = try_el("cz-ext-none") {
+            toggle(&none, "hidden", any);
+        }
+        EXT_FIND.with(|f| *f.borrow_mut() = find);
     } else if id == "cz-pal-name" {
         draft_from_editor();
     } else if id.starts_with("cz-seed-") {
