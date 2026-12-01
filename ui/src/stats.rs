@@ -555,7 +555,7 @@ fn top_row(place: usize, pic: &str, name_html: &str, desc: &str, numbers: &str) 
 
 /// A bar chart of plain boxes: one bar per value, as high as its share of the
 /// biggest one. `label` names bar n under it ("" for none) and in its tip.
-fn bars(values: &[f64], label: impl Fn(usize) -> (String, String)) -> String {
+fn bars(kind: &str, values: &[f64], label: impl Fn(usize) -> (String, String)) -> String {
     let most = values.iter().copied().fold(0.0, f64::max);
     let bars: String = values
         .iter()
@@ -567,7 +567,7 @@ fn bars(values: &[f64], label: impl Fn(usize) -> (String, String)) -> String {
             format!(r#"<div class="st-bar" data-tip="{tip}" aria-label="{tip}"><i style="height:{share:.1}%"></i><span>{under}</span></div>"#)
         })
         .collect();
-    format!(r#"<div class="st-bars">{bars}</div>"#)
+    format!(r#"<div class="st-bars {kind}">{bars}</div>"#)
 }
 
 /// The "Library" section: what Liked Songs is made of.
@@ -704,11 +704,13 @@ pub fn html(s: &State) -> String {
                 top_row(i + 1, &icon("user"), &name, "", &format!("{} · {}", count_of(*plays as usize, "play"), minutes(*ms)))
             })
             .collect();
-        // (the week starts on Monday here; the log counts from Sunday)
-        const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-        let week: Vec<f64> = (0..7).map(|n| sum.weekdays[(n + 1) % 7]).collect();
-        let weekdays = bars(&week, |n| (DAYS[n].to_string(), DAYS[n].to_string()));
-        let hours = bars(&sum.hours, |n| (if n % 6 == 0 { format!("{n}:00") } else { String::new() }, format!("{n}:00 to {n}:59")));
+        // (the log counts from Sunday. The week starts on Monday here, and on Sunday
+        // in Hebrew, where it also runs from the right: rtl.css)
+        const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+        let start = usize::from(!crate::lang::rtl());
+        let week: Vec<f64> = (0..7).map(|n| sum.weekdays[(n + start) % 7]).collect();
+        let weekdays = bars("week", &week, |n| (DAYS[(n + start) % 7].to_string(), DAYS[(n + start) % 7].to_string()));
+        let hours = bars("hours", &sum.hours, |n| (if n % 6 == 0 { format!("{n}:00") } else { String::new() }, format!("{n}:00 to {n}:59")));
         let body = format!(
             r#"<div class="st-totals">
       <div class="st-total"><b>{min:.0}</b><span>minutes</span></div>

@@ -37,11 +37,14 @@ fn mouse(e: &Event) -> (f64, f64) {
 
 // ---------- drag bars (seek / volume) ----------
 
-/// Where along a bar the pointer of a mouse event is: 0 at its left end, 1 at its right.
+/// Where along a bar the pointer of a mouse event is: 0 at its start, 1 at its end.
 fn bar_ratio(bar: &Element, e: &Event) -> f64 {
     let r = bar.get_bounding_client_rect();
     let x = f64::from(e.unchecked_ref::<MouseEvent>().client_x());
-    ((x - r.left()) / r.width()).clamp(0.0, 1.0)
+    let ratio = ((x - r.left()) / r.width()).clamp(0.0, 1.0);
+    // (in Hebrew the volume bar is turned round and fills from the right: rtl.css.
+    // The seek bar is not: a song runs from the left in every language)
+    if bar.id() == "vol-bar" && crate::lang::rtl() { 1.0 - ratio } else { ratio }
 }
 
 fn bind_bar(id: &str, on_move: impl Fn(f64) + 'static, on_done: impl Fn(f64) + 'static) {

@@ -320,6 +320,12 @@ pub fn key(k: &KeyboardEvent) {
     let list = if in_sub { &s } else { &m };
     let current = active.filter(|a| list.contains(Some(a.as_ref()))).and_then(|a| closest(&a, "[data-mi]"));
     let code = k.code();
+    // (in Hebrew a sub-menu opens to the left: the two arrows change places)
+    let code = match code.as_str() {
+        "ArrowRight" if crate::lang::rtl() => "ArrowLeft".to_string(),
+        "ArrowLeft" if crate::lang::rtl() => "ArrowRight".to_string(),
+        _ => code,
+    };
     match code.as_str() {
         "ArrowDown" | "ArrowUp" => {
             let entries = enabled(list);

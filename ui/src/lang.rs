@@ -107,6 +107,12 @@ pub fn current() -> String {
     LANG.with(|l| l.borrow().clone())
 }
 
+/// Does the page run from the right (Hebrew)? For what the page counts from an
+/// edge itself: where the pointer is on the volume bar, which arrow opens a sub-menu.
+pub fn rtl() -> bool {
+    LANG.with(|l| l.borrow().as_str() == "he")
+}
+
 /// The language of Windows, when it is one of ours.
 fn of_system() -> &'static str {
     let nav = js_sys::Reflect::get(&window(), &"navigator".into()).unwrap_or(JsValue::NULL);

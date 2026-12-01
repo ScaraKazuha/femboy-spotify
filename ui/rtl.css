@@ -16,9 +16,25 @@
 [dir="rtl"] .cz-codes,
 [dir="rtl"] .cz-code,
 [dir="rtl"] textarea,
-[dir="rtl"] .st-bars,
+[dir="rtl"] .st-bars.hours,
 [dir="rtl"] .hints {
   direction: ltr;
+}
+/* (the words inside the full view still read their own way) */
+[dir="rtl"] #fad :is(#fad-name, #fad-artist, #fad-line, .fad-next-label, .fad-next-name, .fad-next-artist) {
+  unicode-bidi: plaintext;
+}
+
+/* 1b. What a reader of Hebrew expects turned round, as Windows and phones do it:
+   the volume bar fills from the right, away from its speaker (events.rs counts
+   the pointer from that side too); a switch that is on has its knob on the
+   left; a half heart is the right half. The days of the week run from the
+   right, Sunday first (stats.rs); the hours of the day stay a line of numbers. */
+[dir="rtl"] #vol-bar,
+[dir="rtl"] .switch,
+[dir="rtl"] .rmark.half > img,
+[dir="rtl"] .rmark.half::after {
+  transform: scaleX(-1);
 }
 
 /* 2. Names keep their own direction: a song called "MURDER EVERY 1 U KNOW!"
