@@ -25,7 +25,9 @@ A cute, pastel-pink Spotify client written in Rust. ✧
 - now-playing panel with big cover art and **time-synced lyrics** (click a line to jump to it)
 - queue, shuffle, repeat (all / one), seek, volume, add to liked songs
 - custom banner: click ✎ on the banner (or the cat in the sidebar) to set your own picture and title
-- frameless pastel window, keyboard shortcuts
+- frameless pastel window, keyboard shortcuts, and previous / play / next on the window's preview in the taskbar
+- **three languages**: English, Russian and Hebrew, changed with the globe in the top bar (in Hebrew the whole
+  window is mirrored, the way its readers expect; names of songs and playlists are never translated)
 - light on your computer: the cute animations run at 15-30 frames a second instead of the
   screen's refresh rate (idle CPU went from ~60 % of a core to under 10 %), and the hidden
   player runs in its own low-memory WebView without the graphics card (~860 MB with music playing)
@@ -34,12 +36,12 @@ A cute, pastel-pink Spotify client written in Rust. ✧
   The moon / sun button in the top bar
 - bonus: a terminal version (`femboy-spotify-tui`) for terminal lovers
 
-### Femboy Workspace ♡ (what Spicetify does, built in)
+### Femboy Workspace ♡
 
 The settings page (the little one with the pencil in the sidebar; "Customize" in the Spotify look).
 Everything on it is a switch: what is off costs nothing.
 
-- **themes**: pastel palettes, a colour editor, Spicetify's `color.ini` in and out, the accent colour
+- **themes**: pastel palettes (Skobeloff repaints the drawn icons too), a colour editor, `color.ini` palettes in and out, the accent colour
   can follow the cover that plays
 - **snippets and your own CSS** (checked before it is used: nothing in it can load from the internet),
   **backup, restore and reset**, a safe mode (`Ctrl+Shift+U`) if a tweak breaks the look
@@ -133,11 +135,16 @@ no Spotify login needed (`?shot` starts a song, `?theme=dark`, `?update`, `?nopl
 
 - `ui/src/app.rs` what the interface does (pages, playback, devices, playlists, lyrics...)
 - `ui/src/views.rs` the HTML of each page, `ui/src/menu.rs` the pop-up menus, `ui/src/events.rs` the buttons
+- `ui/src/lang.rs` the languages: the pages are written in English, and this shows them in Russian or Hebrew from the
+  tables in `ui/src/words/` (one row per text: English, Russian, Hebrew). A new text gets its row there; a spot that
+  shows a song's or a playlist's name is listed in `SKIP` so it is never translated. `ui/rtl.css` is what Hebrew's
+  mirrored layout needs on top of `style.css`. In demo mode `?lang=ru` / `?lang=he` picks the language and `?collect`
+  gathers the texts that have no translation yet (`[...window.__missing]` in the console)
 - `ui/src/customize.rs` the settings page ("Femboy Workspace", or "Customize" in the Spotify look), `ui/src/ext.rs` the built-in extensions (switches on that page) and the moments the app calls them, `ui/src/prefs.rs` where settings are kept
 - `ui/src/keys.rs` the keyboard shortcuts (a row in `ACTIONS` per thing a key can do; keys are known by their place on the keyboard, so they work on every layout), the Shortcuts tab and the cheat sheet, `ui/src/palette.rs` the command palette (Ctrl+K), `ui/src/hints.rs` the hint keys (F)
 - `ui/src/trash.rs` the trash bin (songs and artists that are skipped, and its page), `ui/src/bookmarks.rs` the bookmarks (pages, songs and moments in a song, and their page); the other playback extensions (Shuffle+, the A-B loop, shy mode, the now-playing file) are in `ext.rs`
 - `ui/src/pages.rs` the pages parts of the app can add (a row in `PAGES` and an arm in `html`) and which buttons the sidebar shows, in which order
-- `ui/src/theme.rs` the looks and the palettes (eight colours each; every colour variable of `style.css` is worked out of them, and Spicetify's color.ini is read and written), `ui/src/color.rs` the colour sums
+- `ui/src/theme.rs` the looks and the palettes (eight colours each; every colour variable of `style.css` is worked out of them, and color.ini files are read and written), `ui/src/color.rs` the colour sums
 - `ui/src/snippets.rs` the snippets (small CSS tweaks behind switches) and custom CSS, `ui/src/css_safe.rs` the sieve every CSS the user writes goes through (nothing that could load from the internet gets past it), `ui/src/backup.rs` backup, restore and reset
 - `ui/src/lyrics.rs` what the lyrics page adds: its settings (size, alignment, the song's colours), a delay per song, its row of tools, and Latin letters under Korean and Japanese lines; the page itself is in `views.rs`, and what moves on it with "pretty lyrics" in `motion.rs`
 - `ui/src/fad.rs` the full view (what plays over the whole window, with a blurred cover behind it: an overlay of `index.html`, moved by `motion.rs` while it is open); the mini player and the pop-up lyrics strip are the same window made small (`set_window_mode` in `app.rs`, `[data-mode]` in `style.css`, `window_mode` in `src/main.rs`)
@@ -157,6 +164,7 @@ ListenBrainz, only while that extension is on and a token is saved), `remote.rs`
 Милый пастельно-розовый клиент Spotify на Rust: обложки, тексты песен, очередь, свой баннер.
 Нужен Spotify Premium. Скачайте установщик из релизов (или соберите: `cargo tauri build`). При первом запуске нажмите
 «sign in with Spotify», внутри приложения откроется вход в Spotify. Интерфейс тоже на Rust (WebAssembly).
+Русский язык включается кнопкой-глобусом в верхней панели (там же иврит и английский).
 
 ## Disclaimer
 

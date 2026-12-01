@@ -4,6 +4,17 @@ The newest version is on top. The app shows this log after it has updated itself
 (and any time from the app menu, top left: "What's new"); the lines of a version are also the
 text of its release on GitHub.
 
+## 1.5.0
+- languages: the app speaks Russian and Hebrew as well as English. The globe in the top bar changes the language on the spot; a new install starts in the language of Windows. In Hebrew the whole window is mirrored. Names of songs, artists and playlists are never translated
+- a new palette, Skobeloff, dark and light ("Skobeloff Mist"): the drawn icons are repainted in its teal
+- previous, play / pause and next on the window's preview in the Windows taskbar
+- the Extensions tab has a search field
+- pretty lyrics: a pause in the song is three paws that fill up
+- Shortcuts tab: Delete gives a shortcut its usual key back (the way to give Esc back to "close")
+- fixed: one broken snippet of your own no longer switches off the snippets after it
+- fixed: the drawn seek knob and the paw cursor no longer show in the Spotify look
+- fixed: the window came back one pixel bigger from the mini player when a second screen with another scale stands next to it
+
 ## 1.4.1
 - Discord status: your Discord profile can show the song that plays, with its cover ("Listening to Femboy Spotify"). Femboy Workspace, Extensions, "Discord status"; nothing is shown in shy mode or while the music is paused
 - the cursor pet glides smoothly instead of hopping
@@ -36,7 +47,7 @@ text of its release on GitHub.
 - Spotify look: the player's icons no longer double for a moment
 
 ## 1.2.0
-- the Spicetify update: Femboy Workspace (themes, palettes, snippets, your own CSS, backup), extensions, shortcuts you can change, a command palette (Ctrl+K)
+- the big customization update: Femboy Workspace (themes, palettes, snippets, your own CSS, backup), extensions, shortcuts you can change, a command palette (Ctrl+K)
 - trash bin, Shuffle+, A-B loop, bookmarks, shy mode, a now-playing file for OBS
 - Lyrics Plus, a full view (F11), the window as a mini player (Ctrl+M) or as a strip of lyrics
 - playlist and queue tools, stats, song info, heart ratings, a New releases page
