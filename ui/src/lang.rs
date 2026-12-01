@@ -458,7 +458,9 @@ pub fn start() {
     COLLECT.with(|c| c.set(crate::bridge::is_demo() && crate::demo::has_flag("collect")));
     let lang: String = store_get("lang", String::new());
     let lang = if LANGS.iter().any(|(code, _)| *code == lang) { lang } else { of_system().to_string() };
-    show(&lang);
+    // (the demo's "?lang=ru", for screenshots: it is not kept)
+    let asked = LANGS.iter().map(|(code, _)| *code).find(|code| crate::bridge::is_demo() && crate::demo::has_flag(&format!("lang={code}")));
+    show(asked.unwrap_or(&lang));
 }
 
 /// The user chose a language (the globe's menu).
