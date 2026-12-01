@@ -220,6 +220,8 @@ const SLOTS: &[(&str, &str)] = &[
     ("listenbrainz", "stats"),
     ("popularity", "stats"),
     ("discord", "users"),
+    // the language button (the top bar)
+    ("globe", "browse"),
     // no picture: nothing is shown
     ("timer-off", ""),
     ("end-of-song", ""),

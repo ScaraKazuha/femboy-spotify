@@ -103,6 +103,11 @@ pub const PALETTES: &[Builtin] = &[
     ("blahaj", "Blahaj Deep Sea", true, ["#101a2a", "#182538", "#1f2f47", "#dbe9ff", "#9db4d6", "#7fb8ff", "#2f4466", "#3f6fa8"]),
     ("cocoa", "Cocoa", true, ["#1f1716", "#2b201f", "#35282a", "#fde6dc", "#cfa99c", "#ff9cb0", "#54403c", "#8a5a6a"]),
     ("goth-pink", "Goth Pink", true, ["#0f0b10", "#1a141c", "#231b26", "#ffe3f1", "#c79ab3", "#ff5fa2", "#3a2a3c", "#7a3b68"]),
+    // skobeloff (#007474, a deep teal) in a dark and a light shade: it is the lyrics
+    // card of both, the panels of the dark one are darker shades of it, and the light
+    // one has it for its accent
+    ("skobeloff", "Skobeloff", true, ["#032f30", "#064446", "#0a5557", "#e6fffb", "#9fd4cf", "#3fe0d0", "#1a6b6c", "#007474"]),
+    ("skobeloff-mist", "Skobeloff Mist", false, ["#d9f0ee", "#f1faf9", "#f8fffe", "#0b4a4a", "#3f6f6e", "#007474", "#a9d6d2", "#007474"]),
 ];
 
 /// How many palettes of their own a user may keep (they live in localStorage).
