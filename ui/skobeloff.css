@@ -148,6 +148,9 @@
 [data-palette^="skobeloff"] img[src$="art/icons/home.png"] { content: url("art/skobeloff/home.png"); }
 [data-palette^="skobeloff"] img[src$="art/icons/import.png"] { content: url("art/skobeloff/import.png"); }
 [data-palette^="skobeloff"] img[src$="art/icons/info.png"] { content: url("art/skobeloff/info.png"); }
+[data-palette^="skobeloff"] img[src$="art/icons/interlude-1.png"] { content: url("art/skobeloff/interlude-1.png"); }
+[data-palette^="skobeloff"] img[src$="art/icons/interlude-2.png"] { content: url("art/skobeloff/interlude-2.png"); }
+[data-palette^="skobeloff"] img[src$="art/icons/interlude-3.png"] { content: url("art/skobeloff/interlude-3.png"); }
 [data-palette^="skobeloff"] img[src$="art/icons/knob.png"] { content: url("art/skobeloff/knob.png"); }
 [data-palette^="skobeloff"] img[src$="art/icons/labs.png"] { content: url("art/skobeloff/labs.png"); }
 [data-palette^="skobeloff"] img[src$="art/icons/layout.png"] { content: url("art/skobeloff/layout.png"); }

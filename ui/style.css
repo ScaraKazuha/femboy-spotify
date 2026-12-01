@@ -792,7 +792,8 @@ img { display: block; }
 .lyrics-view p.interlude { display: flex; gap: .4em; opacity: 1; cursor: default; }
 .lyrics-view.center p.interlude { justify-content: center; }
 .lyr-mark { --f: 0; display: block; opacity: calc(.25 + .75 * var(--f)); transform: scale(calc(.8 + .2 * var(--f))); color: var(--pink-2); }
-img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
+/* (a drawn mark fills by changing its picture: it is not dimmed like a heart) */
+img.lyr-mark { width: 1.15em; height: 1.15em; object-fit: contain; opacity: 1; transform: none; }
 .interlude.past .lyr-mark { --f: 1; }
 .lyrics-view p.interlude.past { opacity: .5; }
 /* nothing moves for someone who asked for less motion: the line is simply marked */
