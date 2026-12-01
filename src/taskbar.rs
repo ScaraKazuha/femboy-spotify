@@ -135,7 +135,13 @@ impl Bar {
         unsafe {
             let call: Call = method(self.list, if self.added { THUMB_BAR_UPDATE_BUTTONS } else { THUMB_BAR_ADD_BUTTONS });
             // (adding fails until the taskbar has made its button: tried again when it says so)
-            if call(self.list, self.hwnd, buttons.len() as u32, buttons.as_ptr()) >= 0 {
+            let answer = call(self.list, self.hwnd, buttons.len() as u32, buttons.as_ptr());
+            if answer >= 0 && !self.added {
+                crate::log_line("taskbar: the preview has its three buttons");
+            } else if answer < 0 && self.added {
+                crate::log_line(&format!("taskbar: couldn't change the buttons ({answer:#x})"));
+            }
+            if answer >= 0 {
                 self.added = true;
             }
         }

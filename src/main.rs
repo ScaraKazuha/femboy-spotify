@@ -1002,8 +1002,18 @@ async fn window_mode(app: AppHandle, state: State<'_, AppState>, mode: String) -
                 w.set_min_size(Some(tauri::LogicalSize::new(WINDOW_MIN.0, WINDOW_MIN.1))).map_err(err)?;
             }
             if let Some(s) = saved {
-                w.set_size(s.size).map_err(err)?;
+                // Its place first, then its size. The strip sits in a corner of the
+                // screen: made big there, the window reaches over to a second screen,
+                // and when that one is scaled differently Windows makes the window
+                // over for it and back again, which left it a pixel bigger (measured:
+                // 2220x1320 came back as 2221x1321 next to a screen at 100 %).
                 w.set_position(s.position).map_err(err)?;
+                w.set_size(s.size).map_err(err)?;
+                // (should Windows still have made it another size, it is asked once more)
+                if w.inner_size().is_ok_and(|now| now != s.size) {
+                    log_line(&format!("window: came back as {:?} instead of {:?}: sized again", w.inner_size().ok(), s.size));
+                    w.set_size(s.size).map_err(err)?;
+                }
                 if s.maximized {
                     w.maximize().map_err(err)?;
                 }
