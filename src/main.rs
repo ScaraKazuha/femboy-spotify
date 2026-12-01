@@ -24,6 +24,9 @@ use tauri::{
 };
 use tokio::sync::RwLock;
 
+#[cfg(windows)]
+mod taskbar;
+
 /// Everything that exists only after a successful login.
 struct Core {
     api: Api,
@@ -1671,6 +1674,16 @@ struct GlobalKey {
 /// The global keys Windows gave us: (the shortcut's id, the action it is for).
 static GLOBAL_KEYS: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec::new());
 
+/// The page says how the buttons on the window's taskbar preview stand: music plays
+/// or not, and the tips of previous, play, pause and next in its language (taskbar.rs).
+#[tauri::command]
+fn taskbar_state(app: AppHandle, playing: bool, tips: Vec<String>) {
+    #[cfg(windows)]
+    taskbar::state(&app, playing, tips);
+    #[cfg(not(windows))]
+    let _ = (app, playing, tips);
+}
+
 /// Registers exactly these global hotkeys with Windows (none: all are let go).
 /// Answers with the actions that got no key at all, because another program holds
 /// every key they asked for.
@@ -1746,6 +1759,9 @@ fn main() {
         .setup(|app| {
             if let Some(main) = app.get_webview_window("main") {
                 set_big_icon(&main);
+                // (previous, play / pause, next on the window's preview in the taskbar)
+                #[cfg(windows)]
+                taskbar::setup(&main);
                 fit_zoom(&main.as_ref().window());
             }
             setup_autostart(app.handle());
@@ -1877,6 +1893,7 @@ fn main() {
             reveal_log,
             window_mode,
             global_keys,
+            taskbar_state,
             discord_presence,
         ])
         .run(tauri::generate_context!())

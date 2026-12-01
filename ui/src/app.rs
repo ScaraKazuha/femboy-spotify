@@ -917,9 +917,32 @@ pub fn render_now() {
     }
 }
 
+thread_local! {
+    /// what the app's side was last told for the taskbar's buttons: (music plays, language)
+    static TASKBAR_TOLD: std::cell::RefCell<Option<(bool, String)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Tells the app's side how the buttons on the window's preview in the Windows
+/// taskbar stand (previous, play / pause, next): whether music plays, and their
+/// tips in the language that is on. Only when one of the two changed. A click on
+/// such a button comes back as the event "taskbar-button" (events.rs). Uses `st`.
+pub fn tell_taskbar() {
+    let now = (st(|s| s.playing), crate::lang::current());
+    if TASKBAR_TOLD.with(|t| t.borrow().as_ref() == Some(&now)) {
+        return;
+    }
+    let playing = now.0;
+    TASKBAR_TOLD.with(|t| *t.borrow_mut() = Some(now));
+    let tips: Vec<String> = ["previous", "play", "pause", "next"].iter().map(|t| crate::lang::say(t)).collect();
+    spawn(async move {
+        let _ = invoke_value("taskbar_state", json!({ "playing": playing, "tips": tips })).await;
+    });
+}
+
 pub fn render_play_state() {
     let (playing, buffering, dj, shuffle, repeat, muted, volume, fad) =
         st(|s| (s.playing, s.buffering, s.dj_on, s.shuffle, s.repeat.clone(), s.muted, s.volume, s.fad_open));
+    tell_taskbar();
     set_icon(&el("btn-play"), if playing { "pause" } else { "play" });
     if fad {
         crate::fad::draw_play(playing);

@@ -949,6 +949,14 @@ fn bind_app_events() {
             crate::ext::global_key(action);
         }
     });
+    // a button on the window's preview in the taskbar (app::tell_taskbar): it does
+    // what the player bar's own button does
+    listen("taskbar-button", |v| match v.as_str() {
+        Some("prev") => prev(),
+        Some("play") => toggle_play(),
+        Some("next") => next(),
+        _ => {}
+    });
     // the window was maximized, restored or made a strip
     listen("window", on_window);
     listen("update-progress", |v| {

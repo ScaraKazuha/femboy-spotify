@@ -470,6 +470,8 @@ pub fn set(lang: &str) {
     show(lang);
     // (widths that were measured for the old words)
     crate::app::fit_hero_title();
+    // (the tips of the buttons on the taskbar are words too)
+    crate::app::tell_taskbar();
 }
 
 #[cfg(test)]
