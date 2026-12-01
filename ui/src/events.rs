@@ -703,6 +703,15 @@ fn on_key(e: Event) {
         e.prevent_default();
         return customize::toggle_safe_mode();
     }
+    // the Shortcuts tab waits for an action's new key and gets Delete: the action
+    // has its usual key again (the one way to give Esc back to "close")
+    if code == "Delete" && keys::capturing() {
+        e.prevent_default();
+        if !k.repeat() {
+            keys::captured("Delete");
+        }
+        return;
+    }
     // (a modifier by itself, or a key no shortcut can use)
     let Some(combo) = keys::combo_of(k) else { return };
     // a key that is held down neither answers the Shortcuts tab nor types the

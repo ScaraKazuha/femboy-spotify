@@ -386,12 +386,22 @@ pub fn global_list() -> Vec<serde_json::Value> {
 /// action that had it). Then Windows is asked again, when the extension is on.
 fn captured_global(a: &'static Action, combo: &str) {
     let (ctrl, alt, _, _) = parts(combo);
-    if combo != "Backspace" && !(ctrl || alt) {
+    if !matches!(combo, "Backspace" | "Delete") && !(ctrl || alt) {
         toast("a global hotkey needs Ctrl or Alt: without one it would take that key from every program");
         return;
     }
     let mut own = global_own();
-    if combo == "Backspace" {
+    if combo == "Delete" {
+        // its usual keys again: another action that took one of them gives it back
+        let usual: Vec<String> = GLOBAL.iter().find(|(id, _)| *id == a.id).map(|(_, keys)| keys.iter().map(|c| c.to_string()).collect()).unwrap_or_default();
+        for (other, _) in GLOBAL.iter().filter(|(id, _)| *id != a.id) {
+            if global_combos(other).iter().any(|c| usual.contains(c)) {
+                own.insert(other.to_string(), String::new());
+            }
+        }
+        own.remove(a.id);
+        toast(format!("{} has its usual global key again ♡", a.label));
+    } else if combo == "Backspace" {
         own.insert(a.id.to_string(), String::new());
         toast(format!("{} has no global key now", a.label));
     } else {
@@ -459,7 +469,7 @@ pub fn tab_html() -> String {
         .collect();
     format!(
         r#"{head}<div class="cz-form">
-      <p class="cz-hint">click a shortcut, then press its new key. Esc leaves it as it was, Backspace takes its key away. A key is known by its place on the keyboard, so it stays the same key on every layout.</p>
+      <p class="cz-hint">click a shortcut, then press its new key. Esc leaves it as it was, Backspace takes its key away, Delete gives it its usual key back. A key is known by its place on the keyboard, so it stays the same key on every layout.</p>
       <div class="custom-actions">
         <button class="chip icon-chip" data-cz="keys:cheats">{sheet}cheat sheet</button>
         <button class="chip icon-chip" data-cz="keys:reset">{reset}reset all</button>
@@ -575,7 +585,16 @@ pub fn captured(combo: &str) {
         customize::focus_cz(&format!("gkey:{}", a.id));
         return;
     }
-    if combo != "Escape" {
+    if combo == "Delete" {
+        // its usual keys again: each is taken from whichever action has it now
+        let mut own = own();
+        for usual in a.defaults {
+            rebind(&mut own, a.id, Some(usual));
+        }
+        own.remove(a.id);
+        save(&own);
+        toast(format!("{} has its usual key again ♡", a.label));
+    } else if combo != "Escape" {
         let mut own = own();
         let new = Some(combo).filter(|c| *c != "Backspace");
         let taken_from = rebind(&mut own, a.id, new);

@@ -102,7 +102,7 @@ pub const SNIPPETS: &[Snippet] = &[
         id: "seek-knob",
         name: "Drawn seek knob",
         desc: "the knob of the bars is the drawn one",
-        css: ".bar-knob { background: url(art/icons/knob.png) center / contain no-repeat; border: 0; border-radius: 0; }",
+        css: ":root:not([data-look=\"spotify\"]) .bar-knob { background: url(art/icons/knob.png) center / contain no-repeat; border: 0; border-radius: 0; }",
     },
     Snippet {
         id: "thin-scrollbar",
@@ -168,14 +168,15 @@ pub const SNIPPETS: &[Snippet] = &[
         id: "paw-cursor",
         name: "Paw cursor",
         desc: "the pointer is a little paw",
-        css: "body { cursor: url(art/icons/cursor.png) 0 0, auto; }",
+        // (not in the Spotify look: that one has nothing drawn)
+        css: ":root:not([data-look=\"spotify\"]) body { cursor: url(art/icons/cursor.png) 0 0, auto; }",
     },
 ];
 
 /// The second half of the paw cursor (over things that can be pressed), added when
 /// its own picture exists too.
 const PAW_POINTER_CSS: &str =
-    "button, .alink, .trow, .bar, .lyrics-view p, .cz-seed { cursor: url(art/icons/cursor-pointer.png) 0 0, pointer; }\n.trow.head { cursor: inherit; }";
+    ":root:not([data-look=\"spotify\"]) :is(button, .alink, .trow, .bar, .lyrics-view p, .cz-seed) { cursor: url(art/icons/cursor-pointer.png) 0 0, pointer; }\n:root:not([data-look=\"spotify\"]) .trow.head { cursor: inherit; }";
 
 /// The picture in art/icons a snippet is made of. Without the file the snippet is
 /// not listed (and does nothing if it was switched on by a backup).
@@ -299,12 +300,29 @@ pub fn apply() {
             css.push_str(PAW_POINTER_CSS);
             css.push('\n');
         }
-        for u in user_snippets().into_iter().filter(|u| u.on) {
-            css.push_str(&clean(&u.css).0);
-            css.push('\n');
-        }
     }
     put_style("snippets", &css);
+    let own: Vec<String> = if safe { Vec::new() } else { user_snippets().into_iter().filter(|u| u.on).map(|u| clean(&u.css).0).collect() };
+    put_user_snippets(&own);
+}
+
+/// The user's own snippets, each in a style element of its own (`<style data-usnip>`,
+/// after #snippets and before #user-css): one that leaves a bracket or a comment
+/// open then spoils itself, and not the snippets after it.
+fn put_user_snippets(list: &[String]) {
+    let Some(head) = document().query_selector("head").ok().flatten() else { return };
+    for old in query_all(&head, "style[data-usnip]") {
+        old.remove();
+    }
+    for css in list.iter().filter(|c| !c.trim().is_empty()) {
+        let Ok(e) = document().create_element("style") else { continue };
+        let _ = e.set_attribute("data-usnip", "");
+        e.set_text_content(Some(css));
+        let _ = match try_el("user-css") {
+            Some(user) => head.insert_before(&e, Some(&user)),
+            None => head.append_child(&e),
+        };
+    }
 }
 
 // ---------- custom CSS (user.css) ----------
