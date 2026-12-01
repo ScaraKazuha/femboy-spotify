@@ -340,7 +340,7 @@ pub const W: super::Table = &[
     ("ISRC", "ISRC", "ISRC"),
     ("explicit", "пометка E", "תוכן בוטה"),
     // (the mark in front keeps a "+" or "−" before its number in a line that runs from the right)
-    ("{#} s", "{} с", "{200e}{} שנ׳"),
+    ("{#} s", "{} с", "\u{200e}{} שנ׳"),
     ("computer", "компьютер", "מחשב"),
     ("phone", "телефон", "טלפון"),
     ("speaker", "колонка", "רמקול"),
