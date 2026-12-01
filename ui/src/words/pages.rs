@@ -38,6 +38,7 @@ pub const W: super::Table = &[
     ("{} · single · {}", "{} · сингл · {}", "{} · סינגל · {}"),
     ("{#} albums · {#} singles & EPs", "альбомов: {} · синглов и EP: {}", "{} אלבומים · {} סינגלים ו-EP"),
     ("Now playing • {}", "Сейчас играет • {}", "מתנגן עכשיו • {}"),
+    ("on {}", "на {}", "ב-{}"),
     ("sort", "сортировка", "מיון"),
     ("title", "название", "שם"),
     ("Spotify", "Spotify", "Spotify"),
@@ -333,7 +334,13 @@ pub const W: super::Table = &[
     ("1 liked song", "1 любимый трек", "שיר אחד שאהבת"),
     ("{#} liked songs", "{} [любимый трек|любимых трека|любимых треков]", "{} שירים שאהבת"),
     ("centred", "по центру", "במרכז"),
-    ("{#} s", "{} с", "{} שנ׳"),
+    // (the order a list is sorted in, in its sort menu)
+    ("{} ↑", "{} ↑", "{} ↑"),
+    ("{} ↓", "{} ↓", "{} ↓"),
+    ("ISRC", "ISRC", "ISRC"),
+    ("explicit", "пометка E", "תוכן בוטה"),
+    // (the mark in front keeps a "+" or "−" before its number in a line that runs from the right)
+    ("{#} s", "{} с", "{200e}{} שנ׳"),
     ("computer", "компьютер", "מחשב"),
     ("phone", "телефон", "טלפון"),
     ("speaker", "колонка", "רמקול"),

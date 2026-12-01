@@ -1314,7 +1314,8 @@ fn lyrics_view_html(s: &State) -> String {
         if timed { "" } else { " unsynced" },
         if s.lyr_cfg.centered() { " center" } else { "" },
         if pretty { " pretty" } else { "" },
-        if s.lyr.rtl { r#" dir="rtl""# } else { "" },
+        // (said both ways: in a Hebrew interface the page itself runs from the right)
+        if s.lyr.rtl { r#" dir="rtl""# } else { r#" dir="ltr""# },
         crate::lyrics::view_style(&s.lyr_cfg),
     )
 }

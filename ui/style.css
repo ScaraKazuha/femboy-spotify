@@ -253,7 +253,7 @@ img { display: block; }
   background: var(--pink-soft);
 }
 
-.win-controls { display: flex; gap: 2px; margin-left: 4px; }
+.win-controls { display: flex; gap: 2px; margin-inline-start: 4px; }
 .win-controls .icon-btn { width: 38px; height: 38px; }
 .win-controls .close:hover { background: var(--danger); color: #fff; }
 
@@ -543,11 +543,11 @@ img { display: block; }
   border: 2px solid var(--line-strong);
   border-radius: var(--r-sm);
   overflow: hidden;
-  text-align: left;
+  text-align: start;
 }
 .tile:hover { background: var(--surface-hi); transform: translateY(-2px); box-shadow: 0 4px 0 var(--ledge); }
-.tile img, .tile .tile-art { width: 60px; height: 60px; object-fit: cover; flex-shrink: 0; border-right: 2px solid var(--line); }
-.tile span { font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 10px; }
+.tile img, .tile .tile-art { width: 60px; height: 60px; object-fit: cover; flex-shrink: 0; border-inline-end: 2px solid var(--line); }
+.tile span { font-weight: 600; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-inline-end: 10px; }
 
 .section-head {
   display: flex;
@@ -571,9 +571,9 @@ img { display: block; }
    rows of no height and are cut off ("show all" in the heading opens them all).
    The 4px on top are room for a card that lifts under the pointer. */
 .cards.shelf { grid-template-rows: auto; grid-auto-rows: 0; row-gap: 0; overflow: hidden; padding-top: 4px; margin-top: -4px; }
-.section-head .shelf-all { margin-left: auto; flex-shrink: 0; font-weight: 600; font-size: 15px; color: var(--plum-2); white-space: nowrap; }
+.section-head .shelf-all { margin-inline-start: auto; flex-shrink: 0; font-weight: 600; font-size: 15px; color: var(--plum-2); white-space: nowrap; }
 .card-item {
-  text-align: left;
+  text-align: start;
   padding: 10px;
   border-radius: var(--r-md);
   min-width: 0;
@@ -685,14 +685,14 @@ img { display: block; }
 .ttext { min-width: 0; }
 .tname { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tartist, .talbum, .tdur { color: var(--plum-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
-.tdur { text-align: right; }
+.tdur { text-align: end; }
 /* the "E" of an explicit song, in front of the artist names */
 .tflag {
   display: inline-grid;
   place-items: center;
   width: 16px;
   height: 16px;
-  margin-right: 6px;
+  margin-inline-end: 6px;
   vertical-align: -2px;
   border-radius: 4px;
   background: var(--plum-soft);
@@ -727,7 +727,7 @@ img { display: block; }
 .lyr-tools .chip { height: 32px; padding: 0 12px; font-size: 14px; }
 .lyr-tools .chip:disabled { opacity: .45; cursor: default; }
 .lyr-offset { min-width: 52px; text-align: center; font-size: 14px; font-weight: 600; color: var(--plum-2); }
-.lyr-note { margin-left: 6px; font-size: 14px; color: var(--plum-soft); }
+.lyr-note { margin-inline-start: 6px; font-size: 14px; color: var(--plum-soft); }
 /* (the room below lets the last lines come up to where the sung line stands) */
 .lyrics-view { padding: 36px 48px 40vh; max-width: 900px; }
 .lyrics-view.center { margin: 0 auto; text-align: center; }
@@ -843,7 +843,7 @@ img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
   flex: 1;
   overflow: hidden;
 }
-.lyrics-head { text-align: left; padding: 12px 18px; font-weight: 600; font-size: 19px; color: #fff; }
+.lyrics-head { text-align: start; padding: 12px 18px; font-weight: 600; font-size: 19px; color: #fff; }
 .lyrics-head:hover { background: rgba(255, 255, 255, .1); }
 .lyrics-lines { padding: 0 18px 14px; overflow-y: auto; font-size: 17px; font-weight: 500; }
 /* one weight for every line: the line that is sung only gets brighter, so the text
@@ -874,7 +874,7 @@ img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
   border-radius: var(--r-md);
   border: 2px solid var(--line);
   background: color-mix(in srgb, var(--surface-hi) 60%, transparent);
-  text-align: left;
+  text-align: start;
 }
 .next-up:hover { background: var(--surface-hi); }
 .next-up img { flex: 0 0 44px; width: 44px; height: 44px; border-radius: var(--r-sm); border: 2px solid var(--line-strong); object-fit: cover; }
@@ -951,14 +951,14 @@ img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
 .bar.volume { flex: 0 1 96px; min-width: 56px; margin: 0 6px; }
 /* the volume as a number (the extension "wheel-volume"): as wide as "100%", so
    the buttons after it do not move while it changes */
-.vol-pct { flex: 0 0 auto; min-width: 40px; text-align: right; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--plum-2); cursor: default; }
+.vol-pct { flex: 0 0 auto; min-width: 40px; text-align: end; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--plum-2); cursor: default; }
 
 /* the little headphones buddy (shows / hides the now-playing panel) */
 .buddy {
   position: relative;
   width: 58px;
   height: 58px;
-  margin-right: 4px;
+  margin-inline-end: 4px;
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -1087,7 +1087,7 @@ img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
   border: 2px solid #ff8aa8;
   color: #8a1f45;
   font-size: 14px;
-  text-align: left;
+  text-align: start;
   user-select: text;
   -webkit-user-select: text;
   overflow-wrap: anywhere;
@@ -1114,7 +1114,7 @@ img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
 .bell-dot {
   position: absolute;
   top: 7px;
-  right: 8px;
+  inset-inline-end: 8px;
   width: 10px;
   height: 10px;
   border-radius: 50%;
@@ -1126,7 +1126,7 @@ img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
 .update-card h2 { margin: 6px 0 6px; }
 .update-card p { color: var(--plum-2); margin: 0 0 12px; }
 .update-notes {
-  text-align: left;
+  text-align: start;
   white-space: pre-wrap;
   font: 14px var(--font);
   color: var(--plum-2);
@@ -1168,7 +1168,7 @@ img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
   gap: 10px;
   padding: 10px;
   border-radius: 12px;
-  text-align: left;
+  text-align: start;
 }
 .dev:hover { background: var(--hover); }
 .dev.active { background: linear-gradient(90deg, var(--pink-soft), color-mix(in srgb, var(--pink-soft) 50%, var(--glow-2))); }
@@ -1262,7 +1262,7 @@ img.lyr-mark { width: 1em; height: 1em; object-fit: contain; }
 /* "choose file": a pill like the chips instead of the grey system button */
 input[type="file"]::file-selector-button {
   height: 36px;
-  margin-right: 10px;
+  margin-inline-end: 10px;
   padding: 0 16px;
   border-radius: 999px;
   border: 2px solid var(--plum-2);
@@ -1525,7 +1525,7 @@ button:active { transition-duration: .12s; }
   gap: 12px;
   padding: 9px 12px;
   border-radius: var(--r-sm);
-  text-align: left;
+  text-align: start;
   font-size: 15px;
   font-weight: 500;
   color: var(--plum);
@@ -1565,7 +1565,7 @@ button:active { transition-duration: .12s; }
 .empty.small { padding: 30px 0; font-size: 15px; }
 
 /* list toolbar: search in list + sort (right side, like Spotify) */
-.list-tools { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.list-tools { margin-inline-start: auto; display: flex; align-items: center; gap: 8px; }
 .list-find {
   display: flex;
   align-items: center;
@@ -1620,7 +1620,7 @@ button:active { transition-duration: .12s; }
   border-radius: var(--r-lg);
   background: color-mix(in srgb, var(--surface-hi) 60%, transparent);
   border: 2px solid var(--line);
-  text-align: left;
+  text-align: start;
 }
 .top-result:hover { background: var(--surface-hi); transform: translateY(-2px); }
 .top-result img { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; box-shadow: 0 6px 16px rgba(var(--shadow-rgb), .2); }
@@ -1629,7 +1629,7 @@ button:active { transition-duration: .12s; }
 .search-songs .tracks { padding: 0; }
 
 /* queue */
-.queue-head { display: flex; align-items: center; gap: 12px; padding-right: 36px; }
+.queue-head { display: flex; align-items: center; gap: 12px; padding-inline-end: 36px; }
 .queue-head .section-head { flex: 1; }
 .now-row .trow { cursor: default; }
 
@@ -1895,7 +1895,7 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 /* home, lists */
 [data-look="spotify"] .tile { background: rgba(255, 255, 255, .07); border: 0; box-shadow: none; border-radius: 4px; }
 [data-look="spotify"] .tile:hover { background: rgba(255, 255, 255, .2); }
-[data-look="spotify"] .tile img, [data-look="spotify"] .tile .tile-art { border-right: 0; }
+[data-look="spotify"] .tile img, [data-look="spotify"] .tile .tile-art { border-inline-end: 0; }
 [data-look="spotify"] .tile .tile-icon, [data-look="spotify"] .card-item .cov.page-cov { color: #b3b3b3; }
 [data-look="spotify"] .section-head .shelf-all { color: #b3b3b3; font-size: 14px; font-weight: 700; }
 [data-look="spotify"] .home-sec { border-top: 1px solid #2a2a2a; }
@@ -1968,7 +1968,7 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 
 /* ───────── a page's "•••" where there is no row of buttons ───────── */
 /* queue and history: at the right end of the header; search: after the tabs */
-.list-head .head-more { margin-left: auto; align-self: flex-end; flex-shrink: 0; }
+.list-head .head-more { margin-inline-start: auto; align-self: flex-end; flex-shrink: 0; }
 .search-tabs .tabs-more { width: 36px; height: 36px; }
 [data-look="spotify"] .search-tabs .tabs-more { width: 32px; height: 32px; }
 
@@ -2000,7 +2000,7 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
   border-radius: var(--r-lg);
   border: 2px solid var(--line);
   background: color-mix(in srgb, var(--surface-hi) 60%, transparent);
-  text-align: left;
+  text-align: start;
 }
 .cz-card:hover { background: var(--surface-hi); transform: translateY(-2px); }
 .cz-card.on { border-color: var(--pink-2); box-shadow: 0 0 0 3px var(--pink-soft); }
@@ -2056,7 +2056,7 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
 .cz-pal-del {
   position: absolute;
   top: 16px;
-  right: 16px;
+  inset-inline-end: 16px;
   width: 30px;
   height: 30px;
   display: grid;
@@ -2135,7 +2135,7 @@ html.theme-switching, html.theme-switching *, html.theme-switching *::before, ht
   border-radius: var(--r-md);
   border: 2px solid var(--line);
   background: color-mix(in srgb, var(--surface-hi) 60%, transparent);
-  text-align: left;
+  text-align: start;
 }
 .cz-row:hover { background: var(--surface-hi); }
 .cz-row > .ico { width: 28px; height: 28px; flex: 0 0 28px; color: var(--plum-2); }
@@ -2330,7 +2330,7 @@ kbd {
   gap: 12px;
   padding: 4px 12px;
   border-radius: var(--r-sm);
-  text-align: left;
+  text-align: start;
   font-size: 16px;
   font-weight: 500;
 }
@@ -2394,7 +2394,7 @@ kbd {
 .avatar.shy::after {
   content: "";
   position: absolute;
-  right: -5px;
+  inset-inline-end: -5px;
   bottom: -5px;
   width: 14px;
   height: 14px;
@@ -2642,7 +2642,7 @@ kbd {
   content: "";
   position: absolute;
   top: 7px;
-  right: 7px;
+  inset-inline-end: 7px;
   width: 10px;
   height: 10px;
   border-radius: 50%;
@@ -2675,7 +2675,7 @@ kbd {
 .st-line { display: grid; grid-template-columns: 56px minmax(0, 1fr) 44px; align-items: center; gap: 10px; font-size: 14px; color: var(--plum-soft); }
 .st-line div { height: 12px; border-radius: 6px; background: var(--line); overflow: hidden; }
 .st-line i { display: block; height: 100%; border-radius: 6px; background: var(--pink-2); }
-.st-line b { text-align: right; font-variant-numeric: tabular-nums; color: var(--plum); }
+.st-line b { text-align: end; font-variant-numeric: tabular-nums; color: var(--plum); }
 [data-look="spotify"] .st-total { background: #1f1f1f; border: 0; border-radius: 8px; }
 [data-look="spotify"] .st-bar i { background: #1ed760; border-radius: 2px 2px 0 0; }
 [data-look="spotify"] .st-line div { background: #2a2a2a; border-radius: 2px; }
@@ -2699,7 +2699,7 @@ kbd {
 .rel-gap { flex: 0 0 10px; }
 .rel-chips .chip:disabled { opacity: .45; cursor: default; }
 .rel-note { margin: 0 36px 14px; padding: 10px 16px; border-radius: var(--r-md); border: 2px solid var(--line); background: color-mix(in srgb, var(--surface-hi) 60%, transparent); color: var(--plum-2); }
-.rel-note b { margin-left: 6px; font-variant-numeric: tabular-nums; }
+.rel-note b { margin-inline-start: 6px; font-variant-numeric: tabular-nums; }
 [data-look="spotify"] .rel-note { background: #1f1f1f; border: 0; border-radius: 8px; color: #b3b3b3; }
 
 /* the ListenBrainz token under its switch on the Extensions tab */

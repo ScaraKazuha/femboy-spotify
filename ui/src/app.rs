@@ -3347,7 +3347,8 @@ pub fn render_lyrics_card() {
     if rtl {
         let _ = lines.set_attribute("dir", "rtl");
     } else {
-        let _ = lines.remove_attribute("dir");
+        // (said outright: in a Hebrew interface the page itself runs from the right)
+        let _ = lines.set_attribute("dir", "ltr");
     }
     // a card with nothing to show shrinks to its title, and the song that comes
     // next is shown under it instead

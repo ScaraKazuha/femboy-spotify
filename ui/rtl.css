@@ -1,0 +1,56 @@
+/* Hebrew. dir="rtl" on <html> (lang.rs) mirrors the page by itself: the sidebar
+   comes to the right, rows and grids run from the right, and what style.css
+   says with "start" and "end" follows. This file sets right what mirroring
+   alone gets wrong. Nothing in here touches the page in English or Russian. */
+
+/* 1. What is drawn or measured from the left stays as it is: the banner is a
+   picture, the time and volume bars fill from the left (the pointer's place on
+   them is counted from there), a player's buttons run "previous, play, next"
+   everywhere, and the full view is laid out around its cover. */
+[dir="rtl"] .hero,
+[dir="rtl"] .controls,
+[dir="rtl"] .bar,
+[dir="rtl"] #fad,
+[dir="rtl"] .cz-mock,
+[dir="rtl"] .cz-swatch,
+[dir="rtl"] .cz-codes,
+[dir="rtl"] .cz-code,
+[dir="rtl"] textarea,
+[dir="rtl"] .st-bars,
+[dir="rtl"] .hints {
+  direction: ltr;
+}
+
+/* 2. Names keep their own direction: a song called "MURDER EVERY 1 U KNOW!"
+   must not get its "!" in front, and a Hebrew name runs from the right. They
+   still sit on the side the row starts at. */
+[dir="rtl"] :is(.tname, .tartist, .talbum, .ttag, .t, .st, .list-title, .list-meta, .right-name, .right-artist,
+  .np-name, .np-artist, .next-up-name, .next-up-artist, .tile span, .lyr-title, .lyr-artist, .dev-name,
+  .mi-raw, .cz-name, .cz-desc, .update-notes, .info-head h2, .info-sub, .info-facts dd, .section-head h2) {
+  unicode-bidi: plaintext;
+  text-align: right;
+}
+/* (numbers with a sign or a colon: "-3:03", "+0.5 s") */
+[dir="rtl"] :is(.tdur, .vol-pct, .st-num, .st-line b, .sleep-left, #time-pos, #time-left, .lyr-tools button) {
+  unicode-bidi: plaintext;
+}
+[dir="rtl"] .tdur,
+[dir="rtl"] .vol-pct,
+[dir="rtl"] .st-line b {
+  text-align: left;
+}
+
+/* 3. Pictures that point somewhere point the other way: back and forward, the
+   arrow of a sub-menu. (The player's own previous / next stay: see 1.) */
+[dir="rtl"] #btn-back .ico,
+[dir="rtl"] #btn-forward .ico,
+[dir="rtl"] .mi-arrow,
+[dir="rtl"] .shelf-all .ico {
+  transform: scaleX(-1);
+}
+
+/* 4. What is placed by a distance from the right edge of the window. */
+[dir="rtl"] .devices-pop {
+  right: auto;
+  left: 150px;
+}
